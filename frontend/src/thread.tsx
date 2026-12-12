@@ -6,6 +6,7 @@ import {Avatar,Empty,IconButton,RoomAvatar,roomName,roomPerson,useApp,isMobile,m
 import {resizeMessageComposer} from './composer';
 import {VideoNoteCapture} from './VideoNoteCapture';
 import {replySwipeAxis,replySwipeOffset,replySwipeReady} from './swipeReply.cjs';
+import {mentionQuery,insertMention} from './mentions.cjs';
 import {LiveVoiceWaveform,VoicePlayer,unlockVoiceFeedback,voiceFeedback,voiceEngine} from './voice';
 import {makeVoiceQueue} from './voiceQueue';
 import {PhotoViewer} from './PhotoViewer';
@@ -13,7 +14,20 @@ import {presenceText,memberJoinText} from './presence';
 import type {Message,Room} from './model';
 export const reactionSet=['👍','❤️','😂','😮','😢','🙏','🎉','🔥','👏','💚'];
 export const messageLabel=(m:Pick<Message,'body'|'deleted'|'file'>)=>m.deleted?t('This message was deleted'):m.body||(m.file?t(m.file.type.startsWith('image/')?'Photo':m.file.type.startsWith('audio/')?'Voice message':m.file.type.startsWith('video/')?'Video':'Document'):'');
-export function LinkedText({text}:{text:string}){return <>{text.split(/(https?:\/\/[^\s<>]+)/gi).map((part,i)=>/^https?:\/\//i.test(part)?<a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a>:<React.Fragment key={i}>{part}</React.Fragment>)}</>;}
+export function LinkedText({text,room}:{text:string;room?:Room}){
+  const {data}=useApp();
+  const usernames=new Set((room?.members||[]).map(id=>data.people.find(p=>p.id===id)?.username.toLowerCase()).filter(Boolean));
+  let offset=0;
+  return <>{text.split(/(https?:\/\/[^\s<>]+|@[a-z0-9][a-z0-9._-]{2,47})/gi).map((part,i)=>{
+    const begin=offset;offset+=part.length;
+    if(/^https?:\/\//i.test(part))return <a key={i} href={part} target="_blank" rel="noopener noreferrer">{part}</a>;
+    if(part.startsWith('@')&&usernames.has(part.slice(1).toLowerCase())&&
+       (begin===0||!/[\p{L}\p{N}_.@-]/u.test(text[begin-1]))&&
+       (offset===text.length||!/[\p{L}\p{N}_.-]/u.test(text[offset])))
+       return <span key={i} className="sora-inline-mention" dir="ltr">{part}</span>;
+    return <React.Fragment key={i}>{part}</React.Fragment>;
+  })}</>;
+}
 export function MediaFile({file,messageId,onPhotoOpen}:{file:NonNullable<Message['file']>;messageId?:string;onPhotoOpen?:(id:string)=>void}){
   const [standalone,setStandalone]=useState(false);
   const url='/api/files/'+file.id;
@@ -73,7 +87,7 @@ function Bubble({m,group,open,onPhotoOpen,onSwipeReply,canReply,delivery}:{m:Mes
   if(m.system)return <div className="system-line"><span>{memberJoinText(name(m.sender),data.rooms.find(r=>r.id===m.room)?.title||t('the group'))}</span></div>;
   return <div className={'msg-line '+(mine?'mine':'theirs')}><div className="sora-swipe-shell">
     {swipeAllowed&&<span className={'sora-swipe-reply-indicator'+(replySwipeReady(swipeX,0)?' is-ready':'')} style={{opacity:isSwiping?Math.min(1,swipeX/45):0}} aria-hidden="true"><Reply size={19} strokeWidth={2.2}/></span>}
-    <article className={'bubble '+(m.file?'has-file ':'')+(pressing?'pressing ':'')+(isSwiping?'sora-swiping':'sora-swipe-settle')} style={{transform:swipeX?`translate3d(${swipeX}px,0,0)`:undefined}} data-message-id={m.id} tabIndex={0}
+    <article className={'bubble '+(m.file?'has-file ':'')+(pressing?'pressing ':'')+(isSwiping?'sora-swiping':'sora-swipe-settle')} style={{transform:swipeX?`translate3d(${swipeX}px,0,0)`:undefined}} data-message-id={m.id} data-message-seq={m.seq} tabIndex={0}
       onContextMenu={e=>{e.preventDefault();if(!isSwiping)open();}} onDragStart={e=>e.preventDefault()}
       onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel}
       onClickCapture={e=>{if(suppressClick.current){e.preventDefault();e.stopPropagation();suppressClick.current=false;}}}
@@ -82,7 +96,7 @@ function Bubble({m,group,open,onPhotoOpen,onSwipeReply,canReply,delivery}:{m:Mes
     {m.forwarded&&!m.deleted&&<small className="forwarded"><Forward size={13}/>{t('Forwarded')}</small>}
     {m.quote&&!m.deleted&&<blockquote><b>{name(m.quote.sender)}</b><span dir="auto">{m.quote.deleted?t('This message was deleted'):m.quote.body||t('Document')}</span></blockquote>}
     {m.file&&<MediaFile file={m.file} messageId={m.id} onPhotoOpen={id=>{if(longPressed.current){longPressed.current=false;return;}onPhotoOpen(id);}}/>}
-    {m.deleted?<i className="deleted"><Ban size={15}/>{t('This message was deleted')}</i>:m.body&&<span className="bubble-body" dir="auto"><LinkedText text={m.body}/></span>}
+    {m.deleted?<i className="deleted"><Ban size={15}/>{t('This message was deleted')}</i>:m.body&&<span className="bubble-body" dir="auto"><LinkedText text={m.body} room={data.rooms.find(r=>r.id===m.room)}/></span>}
     <span className="msg-meta">{m.starred&&<Star size={11} fill="currentColor"/>}{m.edited&&!m.deleted&&t('Edited')+' '}{clock(m.created)}{mine&&(delivery==='sending'?<Clock3 size={14}/>:delivery==='failed'?<AlertCircle size={14}/>:delivery==='sent'?<Check size={14}/>:deliveredAll||readAll?<CheckCheck className={readAll?'read':''} size={16}/>:<Check size={14}/>)}</span>
     {m.reactions.length>0&&<button className="reactions" onClick={open} aria-label={t('Reactions')}>{[...new Set(m.reactions.map(x=>x.emoji))].join(' ')}{m.reactions.length>1&&' '+count(m.reactions.length)}</button>}
     {!m.deleted&&<button className="bubble-more" aria-label={t('Options')} onClick={open}><Ellipsis size={15}/></button>}
@@ -90,7 +104,7 @@ function Bubble({m,group,open,onPhotoOpen,onSwipeReply,canReply,delivery}:{m:Mes
 }
 export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Message|null}){
   const {data,revision,refresh,run,dialog,say,connected,startCall}=useApp(), [items,setItems]=useState<Message[]>([]),[more,setMore]=useState(false),[busy,setBusy]=useState(false);
-  const [draft,setDraft]=useState(''),[quote,setQuote]=useState<Message|null>(null),[pop,setPop]=useState(''),[search,setSearch]=useState(false),[needle,setNeedle]=useState(''),[typing,setTyping]=useState('');
+  const [draft,setDraft]=useState(''),[mentionChoice,setMentionChoice]=useState(0),[mentionSearch,setMentionSearch]=useState<ReturnType<typeof mentionQuery>>(null),[quote,setQuote]=useState<Message|null>(null),[pop,setPop]=useState(''),[search,setSearch]=useState(false),[needle,setNeedle]=useState(''),[typing,setTyping]=useState('');
   const [voicePhase,setVoicePhase]=useState<'idle'|'requesting'|'recording'>('idle');
   const [voiceLocked,setVoiceLocked]=useState(false),[voicePaused,setVoicePaused]=useState(false);
   const [voiceStream,setVoiceStream]=useState<MediaStream|null>(null);
@@ -100,7 +114,12 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
   const active=useRef(true),bottom=useRef<HTMLDivElement>(null),list=useRef<HTMLDivElement>(null),flow=useRef<HTMLDivElement>(null),input=useRef<HTMLTextAreaElement>(null),uploadRef=useRef<HTMLInputElement>(null);
   const near=useRef(true),lastType=useRef(0),wasRead=useRef(0),oldest=useRef(0),loadId=useRef(0);
   const positioned=useRef(false),smoothJump=useRef(false),prepend=useRef<{top:number;height:number}|null>(null);
-  const [historyReady,setHistoryReady]=useState(false),[showJump,setShowJump]=useState(false);
+  const [historyReady,setHistoryReady]=useState(false),[showJump,setShowJump]=useState(false),[moreNewer,setMoreNewer]=useState(false);
+  const initialUnread=useRef(room.kind==='group'?(room.first_unread_seq||0):0);
+  const windowFrom=useRef(initialUnread.current);
+  const pendingMention=useRef<string|null>(null);
+  const [mentionCount,setMentionCount]=useState(room.mentions_unseen||0);
+  useEffect(()=>setMentionCount(room.mentions_unseen||0),[room.mentions_unseen,room.id]);
   const [openedPhoto,setOpenedPhoto]=useState<string|null>(null);
   const recorder=useRef<MediaRecorder|null>(null),stream=useRef<MediaStream|null>(null),cancelRec=useRef(false);
   const voicePhaseRef=useRef<'idle'|'requesting'|'recording'>('idle');
@@ -157,19 +176,34 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
       scroller.scrollTop=previous.top+scroller.scrollHeight-previous.height;
       return;
     }
+    if(pendingMention.current){
+      const id=pendingMention.current;
+      const node=Array.from(flow.current?.querySelectorAll<HTMLElement>('[data-message-id]')||[]).find(el=>el.dataset.messageId===id);
+      if(node){
+        pendingMention.current=null;near.current=false;setShowJump(true);
+        node.scrollIntoView({block:'center',behavior:'auto'});
+        node.classList.add('sora-mention-focus');setTimeout(()=>node.classList.remove('sora-mention-focus'),1800);
+        void api<{count:number}>('/mentions/seen',{room:room.id,message:id}).then(result=>{if(active.current){setMentionCount(result.count);void refresh();}}).catch(e=>say(errorText((e as Error).message)));
+      }
+      return;
+    }
     if(!positioned.current){
       positioned.current=true;
-      snapToLatest(); // before paint: no flash at the start of the chat
-    }else if(near.current&&!smoothJump.current){
+      if(initialUnread.current){
+        const node=Array.from(flow.current?.querySelectorAll<HTMLElement>('[data-message-seq]')||[]).find(el=>Number(el.dataset.messageSeq)===initialUnread.current);
+        if(node){near.current=false;setShowJump(true);node.scrollIntoView({block:'start',behavior:'auto'});}
+        else snapToLatest();
+      }else snapToLatest();
+    }else if(near.current&&!moreNewer&&!smoothJump.current){
       snapToLatest();
     }
-  },[historyReady,items,outbox,quote,recording,search]);
+  },[historyReady,items,outbox,quote,recording,search,moreNewer]);
   useEffect(()=>{
     const scroller=list.current,content=flow.current;
     if(!historyReady||!scroller||!content)return;
     let frame=0;
     const keepPinned=()=>{
-      if(!positioned.current||prepend.current||(!near.current&&!smoothJump.current))return;
+      if(!positioned.current||prepend.current||moreNewer||(!near.current&&!smoothJump.current))return;
       cancelAnimationFrame(frame);
       frame=requestAnimationFrame(()=>{
         if(prepend.current)return;
@@ -192,7 +226,7 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
       viewport?.removeEventListener('resize',keepPinned);
       window.removeEventListener('resize',keepPinned);
     };
-  },[historyReady,room.id]);
+  },[historyReady,room.id,moreNewer]);
   function onTimelineScroll(){
     const scroller=list.current;
     if(!scroller||!positioned.current||prepend.current)return;
@@ -209,11 +243,21 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
       return;
     }
     const previouslyNear=near.current;
-    near.current=distance<100;
-    setShowJump(distance>140);
+    near.current=distance<100&&!moreNewer;
+    setShowJump(distance>140||moreNewer);
     if(!previouslyNear&&near.current)window.dispatchEvent(new Event('sora-room-open'));
   }
-  function jumpToLatest(){
+  async function jumpToLatest(){
+    if(moreNewer){
+      try{
+        const page=await api<{items:Message[];more:boolean;moreNewer:boolean}>('/messages?room='+room.id);
+        windowFrom.current=0;initialUnread.current=0;
+        near.current=true;positioned.current=true;
+        setItems(page.items);setMore(page.more);setMoreNewer(false);
+        requestAnimationFrame(()=>snapToLatest());
+      }catch(e){say(errorText((e as Error).message));}
+      return;
+    }
     const scroller=list.current;
     if(!scroller)return;
     const reduceMotion=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -235,15 +279,30 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
   },[]);
   useEffect(()=>{
     let stopped=false;const request=++loadId.current;
-    const endpoint='/messages?room='+room.id+(needle?'&search='+encodeURIComponent(needle):'');
+    // Preserve the initial unread window; avoid unexpectedly jumping to the
+    // latest page when WebSocket revisions arrive while reading older posts.
+    if(positioned.current&&windowFrom.current&&!needle){
+      // When the unread window catches up with the live end, append new posts
+      // without replacing the user's scroll position or discarding older pages.
+      if(moreNewer)return;
+      let stopped=false;
+      const latestSeq=items.at(-1)?.seq||windowFrom.current-1;
+      api<{items:Message[];moreNewer:boolean}>('/messages?room='+room.id+'&from='+(latestSeq+1)).then(page=>{
+        if(stopped||!active.current)return;
+        if(page.items.length)setItems(prev=>[...prev,...page.items.filter(m=>!prev.some(p=>p.id===m.id))]);
+        if(page.moreNewer)setMoreNewer(true);
+      }).catch(e=>{if(!stopped)say(errorText((e as Error).message));});
+      return()=>{stopped=true;};
+    }
+    const endpoint='/messages?room='+room.id+(needle?'&search='+encodeURIComponent(needle):windowFrom.current?'&from='+windowFrom.current:'');
     async function reload(){
-      let page=await api<{items:Message[];more:boolean}>(endpoint), rows=page.items;
+      let page=await api<{items:Message[];more:boolean;moreNewer:boolean}>(endpoint), rows=page.items;
       const floor=oldest.current;
       while(!stopped && !needle && floor && page.more && rows[0]?.seq>floor){
         page=await api(endpoint+'&before='+rows[0].seq);
         rows=[...page.items,...rows];
       }
-      if(!stopped && request===loadId.current){setItems(rows);setMore(page.more);setHistoryReady(true);}
+      if(!stopped && request===loadId.current){setItems(rows);setMore(page.more);setMoreNewer(!!page.moreNewer);setHistoryReady(true);}
     }
     reload().catch(e=>{if(!stopped)say(errorText(e.message));});
     return()=>{stopped=true;};
@@ -269,13 +328,31 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
     else{try{sessionStorage.removeItem('sora-photo-focus');}catch{}}
   },[room.id,items,historyReady,more,busy,needle]);
 
+  useEffect(()=>{
+    const focus=(event:Event)=>{
+      const target=(event as CustomEvent<{room:string;id:string}>).detail;
+      if(!historyReady||room.kind!=='group'||target?.room!==room.id||typeof target?.id!=='string')return;
+      try{sessionStorage.removeItem('sora-mention-focus');}catch{}
+      void jumpToMention(target.id);
+    };
+    window.addEventListener('sora-focus-mention',focus);
+    return()=>window.removeEventListener('sora-focus-mention',focus);
+  },[historyReady,room.id]);
+  useEffect(()=>{
+    if(!historyReady||room.kind!=='group')return;
+    let target:{room:string;id:string}|null=null;
+    try{const raw=sessionStorage.getItem('sora-mention-focus');if(raw)target=JSON.parse(raw);}catch{}
+    if(!target||target.room!==room.id)return;
+    try{sessionStorage.removeItem('sora-mention-focus');}catch{}
+    void jumpToMention(target.id);
+  },[historyReady,room.id]);
   const last=items.at(-1);
   useEffect(()=>{
     if(!last||needle)return;
-    const mark=()=>{if(!document.hidden&&(!isMobile()||!!list.current?.offsetWidth)&&wasRead.current<last.seq&&near.current){wasRead.current=last.seq;api('/read',{room:room.id,through:last.seq}).catch(()=>{wasRead.current=0;});}};
+    const mark=()=>{if(!document.hidden&&(!isMobile()||!!list.current?.offsetWidth)&&wasRead.current<last.seq&&near.current&&!moreNewer){wasRead.current=last.seq;api('/read',{room:room.id,through:last.seq}).catch(()=>{wasRead.current=0;});}};
     mark();document.addEventListener('visibilitychange',mark);window.addEventListener('focus',mark);window.addEventListener('sora-room-open',mark);
     return()=>{document.removeEventListener('visibilitychange',mark);window.removeEventListener('focus',mark);window.removeEventListener('sora-room-open',mark);};
-  },[last?.id,needle,room.id]);
+  },[last?.id,needle,room.id,moreNewer]);
   useEffect(()=>{let timer:ReturnType<typeof setTimeout>;function recv(ev:Event){const e=(ev as CustomEvent).detail;if(e.type==='typing'&&e.room===room.id){setTyping(e.user);clearTimeout(timer);timer=setTimeout(()=>setTyping(''),2900);}}
     window.addEventListener('sora-event',recv);return()=>{clearTimeout(timer);window.removeEventListener('sora-event',recv);};},[room.id]);
   useEffect(()=>{
@@ -304,6 +381,61 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
       setMore(p.more);
     }finally{setBusy(false);}
   }
+  async function newer(){
+    if(!items.length||busy||!moreNewer)return;
+    setBusy(true);
+    const seq=items.at(-1)!.seq;
+    try{
+      const page=await api<{items:Message[];moreNewer:boolean}>('/messages?room='+room.id+'&from='+(seq+1));
+      if(!active.current)return;
+      if(page.items.length){
+        pendingMention.current=page.items[0].id;
+        // Loading newer history must not acknowledge a mention automatically.
+        const focusId=pendingMention.current;pendingMention.current=null;
+        setItems(prev=>[...prev,...page.items.filter(m=>!prev.some(p=>p.id===m.id))]);
+        requestAnimationFrame(()=>{
+          const node=Array.from(flow.current?.querySelectorAll<HTMLElement>('[data-message-id]')||[]).find(el=>el.dataset.messageId===focusId);
+          if(node){near.current=false;node.scrollIntoView({block:'start',behavior:'auto'});}
+        });
+      }
+      setMoreNewer(page.moreNewer);
+    }catch(e){say(errorText((e as Error).message));}finally{setBusy(false);}
+  }
+  async function jumpToMention(requestedId?:string){
+    if(busy)return;
+    if(needle){setNeedle('');setSearch(false);}
+    try{
+      const pending=await api<{items:{id:string;seq:number}[];count:number}>('/mentions?room='+room.id);
+      setMentionCount(pending.count);
+      const next=(requestedId?pending.items.find(m=>m.id===requestedId):undefined)||pending.items[0];if(!next)return;
+      pendingMention.current=next.id;near.current=false;
+      if(items.some(m=>m.id===next.id)){
+        setItems(prev=>[...prev]);
+      }else{
+        const page=await api<{items:Message[];more:boolean;moreNewer:boolean}>('/messages?room='+room.id+'&from='+next.seq);
+        if(!active.current)return;
+        if(!page.items.some(m=>m.id===next.id)){pendingMention.current=null;return;}
+        windowFrom.current=next.seq;
+        setMore(page.more);setMoreNewer(page.moreNewer);
+        setItems(page.items);
+      }
+    }catch(e){pendingMention.current=null;say(errorText((e as Error).message));}
+  }
+  function updateMentionSearch(value:string,caret:number){
+    const query=mentionQuery(value,caret);
+    setMentionSearch(room.kind==='group'?query:null);
+    setMentionChoice(0);
+  }
+  const suggestedMembers=mentionSearch&&room.kind==='group'?room.members
+    .filter(id=>id!==data.me.id).map(id=>data.people.find(p=>p.id===id)).filter((p):p is NonNullable<typeof p>=>!!p&&!!p.enabled)
+    .filter(p=>p.username.toLowerCase().includes(mentionSearch.query)||p.name.toLocaleLowerCase().includes(mentionSearch.query.toLocaleLowerCase()))
+    .slice(0,10):[];
+  function chooseMention(p:{username:string}){
+    const applied=insertMention(draft,mentionSearch,p.username);
+    if(!applied)return;
+    setDraft(applied.value);setMentionSearch(null);setMentionChoice(0);
+    requestAnimationFrame(()=>{input.current?.focus({preventScroll:true});input.current?.setSelectionRange(applied.caret,applied.caret);});
+  }
   async function send(file?:Blob,name='file',retry?:Outgoing){
     if(file&&sendingRef.current)return;
     if(file&&file.size>data.config.uploadBytes)throw Error('fileSize');
@@ -318,7 +450,7 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
     if(file){sendingRef.current=true;setBusy(true);}
     setOutbox(prev=>[...prev.filter(p=>p.client!==client),{client,message:optimistic,status:'sending',text:body,originalQuote:quoted,file,name}]);
     // Update the UI before the HTTP request (and any background push delivery) completes.
-    if(!retry){setDraft('');setQuote(null);setPop('');}near.current=true;
+    if(!retry){setDraft('');setMentionSearch(null);setQuote(null);setPop('');}near.current=true;
     requestAnimationFrame(()=>{if(list.current)list.current.scrollTop=list.current.scrollHeight;input.current?.focus({preventScroll:true});});
     try{
       const response=await api<{id:string}>('/messages',{room:room.id,body,client,reply:replyId,file:file?await encodeFile(file,name):undefined});
@@ -457,9 +589,9 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
   let prev='';
 '';
   return <><header className="thread-head"><IconButton icon={ChevronLeft} label="Back" className="mobile-back" action={back}/><div className="peer-info"><button type="button" className="peer-avatar-button" aria-label={t('Profile photo')} onClick={()=>{if(peer?.avatar)dialog({kind:'avatar',id:peer.id,mode:peer.name,room:room.id});else dialog({kind:'info',id:room.id});}}><RoomAvatar room={room} small/></button><button type="button" className="peer-name-button" onClick={()=>dialog({kind:'info',id:room.id})}><span><b>{roomName(data,room)}</b><small>{typing?t('Typing…'):room.kind==='group'?count(room.members.length)+' '+t('Members'):room.kind==='channel'?t('Channels'):room.kind==='saved'?t('Message yourself'):presenceText(peer,presenceNow)}</small></span></button></div>
-    <div className="thread-tools">{(room.kind==='direct'||room.kind==='group')&&<span className="call-pair"><IconButton icon={Video} label="Video call" disabled={!connected} action={()=>startCall(room.id,true)}/><IconButton icon={Phone} label="Voice call" disabled={!connected} action={()=>startCall(room.id,false)}/></span>}<IconButton icon={Search} label="Search messages" className="desktop-only" action={()=>{setSearch(!search);setNeedle('');}}/><IconButton icon={Ellipsis} label="More" className="thread-dots" action={()=>dialog({kind:'room-menu',id:room.id})}/></div></header>
-    {search&&<div className="thread-search"><Search size={16}/><input autoFocus aria-label={t('Search messages')} placeholder={t('Search messages')} value={needle} onChange={e=>{oldest.current=0;setNeedle(e.target.value);}}/><IconButton icon={X} label="Close" action={()=>{setSearch(false);setNeedle('');}}/></div>}
-    <div className="timeline-area"><div className="timeline" ref={list} onScroll={onTimelineScroll} onWheel={()=>{smoothJump.current=false;}} onTouchStart={()=>{smoothJump.current=false;}} onPointerDown={()=>{smoothJump.current=false;}}><div className="timeline-flow" ref={flow}>{more&&<button className="older" disabled={busy} onClick={()=>run(older)}>{t('Load earlier messages')}</button>}{!items.length&&<div className="timeline-empty"><span>{t(needle?'No results':'Send the first message.')}</span></div>}{displayItems.map(m=>{const date=day(m.created),show=prev!==date;prev=date;const outgoing=outbox.find(p=>p.message.id===m.id);return <React.Fragment key={m.id}>{show&&<div className="date-pill">{date}</div>}<Bubble m={m} group={room.kind==='group'} delivery={outgoing?.status} onPhotoOpen={setOpenedPhoto} canReply={writable&&!outgoing} onSwipeReply={()=>{if(!writable||outgoing||m.deleted||m.system)return;setQuote(m);setPop('');input.current?.focus({preventScroll:true});}} open={()=>{if(!outgoing&&!m.deleted&&!m.system)dialog({kind:'message',message:m});}}/>{outgoing&&<div className={'outgoing-state '+outgoing.status} role="status">{outgoing.status==='sending'?t('Sending…'):outgoing.status==='sent'?t('Sent'): <button type="button" onClick={()=>{setOutbox(prev=>prev.filter(p=>p.client!==outgoing.client));run(()=>send(outgoing.file,outgoing.name,outgoing));}}>{t('Retry')}</button>}</div>}</React.Fragment>;})}<div ref={bottom}/></div></div>{showJump&&<button type="button" className="scroll-to-latest" onClick={jumpToLatest} title={t('Jump to latest message')} aria-label={t('Jump to latest message')}><ArrowDown size={22} strokeWidth={2}/></button>}</div>
+    <div className="thread-tools">{(room.kind==='direct'||room.kind==='group')&&<span className="call-pair"><IconButton icon={Video} label="Video call" disabled={!connected} action={()=>startCall(room.id,true)}/><IconButton icon={Phone} label="Voice call" disabled={!connected} action={()=>startCall(room.id,false)}/></span>}<IconButton icon={Search} label="Search messages" className="desktop-only" action={()=>{windowFrom.current=0;initialUnread.current=0;setMoreNewer(false);setSearch(!search);setNeedle('');}}/><IconButton icon={Ellipsis} label="More" className="thread-dots" action={()=>dialog({kind:'room-menu',id:room.id})}/></div></header>
+    {search&&<div className="thread-search"><Search size={16}/><input autoFocus aria-label={t('Search messages')} placeholder={t('Search messages')} value={needle} onChange={e=>{oldest.current=0;windowFrom.current=0;initialUnread.current=0;setMoreNewer(false);setNeedle(e.target.value);}}/><IconButton icon={X} label="Close" action={()=>{setSearch(false);setNeedle('');}}/></div>}
+    <div className="timeline-area"><div className="timeline" ref={list} onScroll={onTimelineScroll} onWheel={()=>{smoothJump.current=false;}} onTouchStart={()=>{smoothJump.current=false;}} onPointerDown={()=>{smoothJump.current=false;}}><div className="timeline-flow" ref={flow}>{more&&<button className="older" disabled={busy} onClick={()=>run(older)}>{t('Load earlier messages')}</button>}{!items.length&&<div className="timeline-empty"><span>{t(needle?'No results':'Send the first message.')}</span></div>}{displayItems.map(m=>{const date=day(m.created),show=prev!==date;prev=date;const outgoing=outbox.find(p=>p.message.id===m.id);return <React.Fragment key={m.id}>{show&&<div className="date-pill">{date}</div>}{initialUnread.current===m.seq&&<div className="sora-unread-divider">{t('Unread messages')}</div>}<Bubble m={m} group={room.kind==='group'} delivery={outgoing?.status} onPhotoOpen={setOpenedPhoto} canReply={writable&&!outgoing} onSwipeReply={()=>{if(!writable||outgoing||m.deleted||m.system)return;setQuote(m);setPop('');input.current?.focus({preventScroll:true});}} open={()=>{if(!outgoing&&!m.deleted&&!m.system)dialog({kind:'message',message:m});}}/>{outgoing&&<div className={'outgoing-state '+outgoing.status} role="status">{outgoing.status==='sending'?t('Sending…'):outgoing.status==='sent'?t('Sent'): <button type="button" onClick={()=>{setOutbox(prev=>prev.filter(p=>p.client!==outgoing.client));run(()=>send(outgoing.file,outgoing.name,outgoing));}}>{t('Retry')}</button>}</div>}</React.Fragment>;})}{moreNewer&&<button type="button" className="older sora-newer" disabled={busy} onClick={()=>void newer()}>{t('Load newer messages')}</button>}<div ref={bottom}/></div></div>{room.kind==='group'&&mentionCount>0&&<button type="button" className="sora-jump-mention" onClick={()=>void jumpToMention()} title={t('Jump to next mention')} aria-label={t('Jump to next mention')+' '+mentionCount}>@<em>{mentionCount>99?'99+':count(mentionCount)}</em></button>}{(showJump||moreNewer)&&<button type="button" className="scroll-to-latest" onClick={jumpToLatest} title={t('Jump to latest message')} aria-label={t('Jump to latest message')}><ArrowDown size={22} strokeWidth={2}/></button>}</div>
     {openedPhoto&&<PhotoViewer photos={visiblePhotos} initialId={openedPhoto} close={()=>setOpenedPhoto(null)}
       onReply={message=>{setOpenedPhoto(null);setQuote(message);requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));}}
       onGoToMessage={id=>{setOpenedPhoto(null);requestAnimationFrame(()=>{
@@ -471,10 +603,20 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
     {writable?<div className="compose-area"><input type="file" ref={uploadRef} hidden onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)run(()=>send(f,f.name));}}/>
     {quote&&<div className="reply-bar"><Reply size={18}/><span><b>{data.people.find(p=>p.id===quote.sender)?.name}</b><small>{messageLabel(quote)}</small></span><IconButton icon={X} label="Cancel" action={()=>setQuote(null)}/></div>}
     {pop&&<><button className="menu-catcher" onClick={()=>setPop('')} aria-label={t('Close')}/><div className={'compose-pop '+(pop==='emoji'?'emoji-grid':'menu')}>{pop==='emoji'?[...reactionSet,'😊','👋','✨','🎂','☕','🌿','⭐','🚀'].map(e=><button key={e} onClick={()=>{setDraft(s=>s+e);setPop('');input.current?.focus();}}>{e}</button>):<><button onClick={()=>selectFile('image/*,video/*')}><ImageIcon/>{t('Photo or video')}</button><button onClick={()=>selectFile('*/*')}><FileText/>{t('Document')}</button><button onClick={()=>selectFile('image/*',true)}><Camera/>{t('Camera')}</button></>}</div></>}
+    {suggestedMembers.length>0&&!recording&&<div className="sora-mention-picker" role="listbox" aria-label={t('Mention people')}>
+      {suggestedMembers.map((p,i)=><button type="button" role="option" aria-selected={i===mentionChoice} className={i===mentionChoice?'selected':''} key={p.id} onMouseDown={e=>e.preventDefault()} onClick={()=>chooseMention(p)}><Avatar p={p} small/><span><b>{p.name}</b><small dir="ltr">@{p.username}</small></span></button>)}
+    </div>}
     <div className={'composer'+(recording?' voice-active':'')+(voiceLocked?' voice-is-locked':'')}>
       {!recording&&<>
         <IconButton icon={Plus} label="Attach" disabled={busy} action={()=>setPop(pop==='attach'?'':'attach')}/>
-        <div className="compose-input"><IconButton icon={Smile} label="Emoji" action={()=>setPop(pop==='emoji'?'':'emoji')}/><textarea rows={1} dir="auto" maxLength={8000} ref={input} aria-label={t('Type a message')} placeholder={t('Type a message')} value={draft} onChange={e=>{setDraft(e.target.value);if(Date.now()-lastType.current>1800){lastType.current=Date.now();api('/typing',{room:room.id}).catch(()=>{});}}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&!isMobile()){e.preventDefault();if(!busy)run(()=>send());}}}/></div>
+        <div className="compose-input"><IconButton icon={Smile} label="Emoji" action={()=>setPop(pop==='emoji'?'':'emoji')}/><textarea rows={1} dir="auto" maxLength={8000} ref={input} aria-label={t('Type a message')} placeholder={t('Type a message')} value={draft} onChange={e=>{setDraft(e.target.value);updateMentionSearch(e.target.value,e.target.selectionStart);if(Date.now()-lastType.current>1800){lastType.current=Date.now();api('/typing',{room:room.id}).catch(()=>{});}}} onClick={e=>updateMentionSearch(draft,e.currentTarget.selectionStart)} onKeyUp={e=>{if(['ArrowLeft','ArrowRight','Home','End'].includes(e.key))updateMentionSearch(draft,e.currentTarget.selectionStart);}} onKeyDown={e=>{
+        if(suggestedMembers.length){
+          if(e.key==='ArrowDown'){e.preventDefault();setMentionChoice(i=>(i+1)%suggestedMembers.length);return;}
+          if(e.key==='ArrowUp'){e.preventDefault();setMentionChoice(i=>(i+suggestedMembers.length-1)%suggestedMembers.length);return;}
+          if(e.key==='Escape'){e.preventDefault();setMentionSearch(null);return;}
+          if(e.key==='Enter'&&!e.nativeEvent.isComposing){e.preventDefault();chooseMention(suggestedMembers[mentionChoice]||suggestedMembers[0]);return;}
+        }
+        if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&!isMobile()){e.preventDefault();if(!busy)run(()=>send());}}}/></div>
         {!draft&&<VideoNoteCapture disabled={busy} uploadLimit={data.config.uploadBytes}
           onPhoto={()=>selectFile('image/*',true)} onFallbackVideo={()=>selectFile('video/*',true)}
           onSend={(blob,name)=>run(()=>send(blob,name))} onError={say}/>}

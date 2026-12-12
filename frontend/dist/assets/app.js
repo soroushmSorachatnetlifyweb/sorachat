@@ -46,7 +46,7 @@ const presence_1 = __require(21);
 const calls_1 = __require(22);
 const sidebar_1 = __require(24);
 const thread_1 = __require(27);
-const dialogs_1 = __require(35);
+const dialogs_1 = __require(36);
 
 function Login({ success }) {
     const [user, setUser] = (0, react_1.useState)(''), [password, setPassword] = (0, react_1.useState)(''), [show, setShow] = (0, react_1.useState)(false), [busy, setBusy] = (0, react_1.useState)(false), [error, setError] = (0, react_1.useState)('');
@@ -245,17 +245,17 @@ function Workspace({ initial }) {
                 if (v.type === 'security')
                     checkSecurity().catch(() => { });
                 const snap = dataRef.current, room = snap.rooms.find(r => r.id === v.room);
-                if (!document.hidden && room && !room.muted && v.sender !== snap.me.id && v.type === 'message' && !(viewRef.current.open && viewRef.current.active === room.id)) {
+                if (!document.hidden && room && (!room.muted || v.type === 'mention') && v.sender !== snap.me.id && (v.type === 'message' || v.type === 'mention') && !(viewRef.current.open && viewRef.current.active === room.id)) {
                     const person = snap.people.find(p => p.id === v.sender);
                     const preview = typeof v.preview === 'string' ? v.preview.trim().slice(0, 180) : '';
                     const attachment = v.kind === 'photo' ? (0, lang_1.t)('Photo') : v.kind === 'video' ? (0, lang_1.t)('Video') : v.kind === 'audio' ? (0, lang_1.t)('Voice message') : v.kind === 'document' ? (0, lang_1.t)('Document') : '';
                     const sender = typeof v.sender === 'string' ? v.sender : undefined;
                     setBanner(previous => ({
-                        id: typeof v.id === 'string' ? 'message:' + v.id : 'message:' + Date.now(), kind: 'message', room: room.id, sender,
+                        id: typeof v.id === 'string' ? v.type + ':' + v.id : v.type + ':' + Date.now(), kind: v.type, room: room.id, sender,
                         title: person?.name || room.title || 'SoraChat',
-                        context: ['group', 'channel'].includes(room.kind) && room.title ? room.title : (0, lang_1.t)('New message'),
+                        context: v.type === 'mention' ? (0, lang_1.t)('Mentioned you') + ' — ' + (room.title || (0, lang_1.t)('Groups')) : ['group', 'channel'].includes(room.kind) && room.title ? room.title : (0, lang_1.t)('New message'),
                         body: preview || attachment || (0, lang_1.t)('New message'),
-                        count: previous?.kind === 'message' && previous.room === room.id ? (previous.count || 1) + 1 : 1
+                        count: previous?.kind === v.type && previous?.room === room.id ? (previous?.count || 1) + 1 : 1
                     }));
                 }
                 if (!document.hidden && room && !room.muted && v.type === 'member' && v.user !== snap.me.id) {
@@ -314,10 +314,29 @@ function Workspace({ initial }) {
     } setQuoted(quote || null); setActive(id); setOpen(true); setDialog(null); setTab(t => t === 'updates' || t === 'channels' ? 'channels' : 'chats'); }
     const [noticeRoom, setNoticeRoom] = (0, react_1.useState)(() => new URLSearchParams(location.search).get('room'));
     (0, react_1.useEffect)(() => {
-        const receive = (e) => { if (e.origin === location.origin && typeof e.data?.openRoom === 'string') {
-            setNoticeRoom(e.data.openRoom);
-            refresh();
-        } };
+        const params = new URLSearchParams(location.search), mention = params.get('mention'), room = params.get('room');
+        if (room && mention && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(mention)) {
+            try {
+                sessionStorage.setItem('sora-mention-focus', JSON.stringify({ room, id: mention }));
+            }
+            catch { }
+        }
+    }, []);
+    (0, react_1.useEffect)(() => {
+        const receive = (e) => {
+            if (e.origin === location.origin && typeof e.data?.openRoom === 'string') {
+                if (typeof e.data.mention === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(e.data.mention)) {
+                    try {
+                        sessionStorage.setItem('sora-mention-focus', JSON.stringify({ room: e.data.openRoom, id: e.data.mention }));
+                    }
+                    catch { }
+                }
+                setNoticeRoom(e.data.openRoom);
+                if (typeof e.data.mention === 'string')
+                    window.dispatchEvent(new CustomEvent('sora-focus-mention', { detail: { room: e.data.openRoom, id: e.data.mention } }));
+                refresh();
+            }
+        };
         navigator.serviceWorker?.addEventListener('message', receive);
         return () => navigator.serviceWorker?.removeEventListener('message', receive);
     }, [refresh]);
@@ -327,6 +346,7 @@ function Workspace({ initial }) {
             setNoticeRoom(null);
             const u = new URL(location.href);
             u.searchParams.delete('room');
+            u.searchParams.delete('mention');
             history.replaceState(history.state, '', u);
         }
     }, [noticeRoom, data.rooms]);
@@ -335,7 +355,7 @@ function Workspace({ initial }) {
         navigator.serviceWorker?.ready.then(reg => reg.active?.postMessage({ language: locale })).catch(() => { });
     }, [locale]);
     (0, react_1.useEffect)(() => {
-        const n = data.rooms.reduce((sum, r) => sum + (!r.muted ? r.unread : 0), 0);
+        const n = data.rooms.reduce((sum, r) => sum + (!r.muted ? r.unread : r.mentions_unseen), 0);
         if (n)
             navigator.setAppBadge?.(n).catch(() => { });
         else
@@ -355,16 +375,28 @@ function Workspace({ initial }) {
             history.replaceState(null, '', location.pathname + location.search); };
     }, [open]);
     const nav = [{ id: 'chats', l: 'Chats', i: lucide_react_1.MessagesSquare }, { id: 'calls', l: 'Calls', i: lucide_react_1.Phone }, { id: 'updates', l: 'Status', i: lucide_react_1.CircleDashed }, { id: 'channels', l: 'Channels', i: lucide_react_1.Radio }, { id: 'communities', l: 'Communities', i: lucide_react_1.UsersRound }];
-    const unreadTotal = data.rooms.filter(r => !r.muted).reduce((sum, r) => sum + r.unread, 0);
+    const unreadTotal = data.rooms.reduce((sum, r) => sum + (!r.muted ? r.unread : r.mentions_unseen), 0);
     const missedCalls = data.callsUnread || 0;
     const mobile = [{ id: 'updates', l: 'Updates', i: lucide_react_1.CircleDashed }, { id: 'calls', l: 'Calls', i: lucide_react_1.Phone }, { id: 'communities', l: 'Communities', i: lucide_react_1.UsersRound }, { id: 'chats', l: 'Chats', i: lucide_react_1.MessagesSquare }, { id: 'you', l: 'You', i: lucide_react_1.Settings }];
     return (0, jsx_runtime_1.jsxs)(common_1.Context.Provider, { value: { data, tab, active, revision, connected, dialog: setDialog, view, openRoom, refresh, run, say, startCall: calls.start }, children: [(0, jsx_runtime_1.jsxs)("div", { className: 'app' + (open && showThread ? ' thread-open' : ''), children: [(0, jsx_runtime_1.jsxs)("div", { className: "desktop-title", children: [(0, jsx_runtime_1.jsx)(common_1.Brand, {}), !connected && (0, jsx_runtime_1.jsxs)("span", { className: "connection", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.WifiOff, { size: 12 }), (0, lang_1.t)('Connecting…')] })] }), (0, jsx_runtime_1.jsxs)("div", { className: "desk-grid", children: [(0, jsx_runtime_1.jsxs)("nav", { className: "rail", "aria-label": (0, lang_1.t)('SoraChat'), children: [nav.map(n => (0, jsx_runtime_1.jsxs)("span", { className: "rail-item", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: n.i, label: n.l, className: tab === n.id ? 'chosen' : '', action: () => view(n.id) }), n.id === 'chats' && unreadTotal > 0 && (0, jsx_runtime_1.jsx)("em", { className: "rail-badge", children: unreadTotal }), n.id === 'calls' && missedCalls > 0 && (0, jsx_runtime_1.jsx)("em", { className: "rail-badge", children: missedCalls })] }, n.id)), (0, jsx_runtime_1.jsx)("hr", {}), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Archive, label: "Archived", className: tab === 'archived' ? 'chosen' : '', action: () => view('archived') }), (0, jsx_runtime_1.jsxs)("div", { className: "rail-end", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Settings, label: "Settings", action: () => view('you') }), (0, jsx_runtime_1.jsx)("button", { className: "profile-dot", "aria-label": (0, lang_1.t)('You'), onClick: () => view('you'), children: (0, jsx_runtime_1.jsx)(common_1.Avatar, { p: data.me, small: true }) })] })] }), (0, jsx_runtime_1.jsx)(sidebar_1.Sidebar, {}, tab), (0, jsx_runtime_1.jsx)("main", { className: 'content ' + (showThread ? 'has-thread' : 'landing'), children: showThread ? (0, jsx_runtime_1.jsx)(thread_1.Thread, { room: room, quoted: quoted, back: () => { if ((0, common_1.isMobile)() && history.state?.soraRoom)
                                         history.back();
                                     else
-                                        setOpen(false); } }, room.id) : (0, jsx_runtime_1.jsx)(common_1.Empty, { icon: tab === 'calls' ? lucide_react_1.Phone : tab === 'communities' ? lucide_react_1.UsersRound : tab === 'channels' ? lucide_react_1.Radio : tab === 'updates' ? lucide_react_1.CircleDashed : lucide_react_1.MessageCircle, title: tab === 'calls' ? 'Voice and video calls' : tab === 'communities' ? 'Communities' : tab === 'updates' ? 'Status' : tab === 'channels' ? 'Discover channels' : 'SoraChat', description: tab === 'communities' ? 'Bring related groups together in one place.' : tab === 'updates' ? 'Status updates disappear after 24 hours.' : tab === 'chats' ? 'Choose a chat or start a new conversation.' : undefined, children: tab === 'calls' && (0, jsx_runtime_1.jsx)("button", { className: "primary", onClick: () => setDialog({ kind: 'directory', mode: 'call' }), children: (0, lang_1.t)('New call') }) }) })] }), (0, jsx_runtime_1.jsxs)("nav", { className: "mobile-tabs", "aria-label": (0, lang_1.t)('SoraChat'), style: { '--active-slot': mobile.findIndex(n => n.id === tab || n.id === 'updates' && tab === 'channels' || n.id === 'chats' && tab === 'archived') }, children: [(0, jsx_runtime_1.jsx)("span", { className: "mobile-glass-indicator", "aria-hidden": "true" }), mobile.map(n => (0, jsx_runtime_1.jsxs)("button", { type: "button", className: (tab === n.id || n.id === 'updates' && tab === 'channels' || n.id === 'chats' && tab === 'archived' ? 'active' : ''), onClick: () => view(n.id), children: [n.id === 'you' ? (0, jsx_runtime_1.jsx)(common_1.Avatar, { p: data.me, small: true }) : (0, jsx_runtime_1.jsx)(n.i, { size: 22, strokeWidth: 1.8 }), (0, jsx_runtime_1.jsx)("span", { children: (0, lang_1.t)(n.l) }), n.id === 'chats' && unreadTotal > 0 && (0, jsx_runtime_1.jsx)("em", { className: "tab-badge", children: unreadTotal > 99 ? '99+' : unreadTotal }), n.id === 'calls' && missedCalls > 0 && (0, jsx_runtime_1.jsx)("em", { className: "tab-badge", children: missedCalls > 99 ? '99+' : missedCalls })] }, n.id))] })] }), dialog && (0, jsx_runtime_1.jsx)(dialogs_1.Dialogs, { value: dialog }, [dialog.kind, dialog.id, dialog.mode, dialog.message?.id].join('/')), calls.overlay, banner && (0, jsx_runtime_1.jsxs)("aside", { className: 'sora-notice ' + banner.kind, role: "status", "aria-live": "polite", children: [(0, jsx_runtime_1.jsxs)("button", { type: "button", className: "sora-notice-main", "aria-label": (0, lang_1.t)(banner.room ? 'Open' : 'Security alerts'), onClick: () => { if (banner.room)
-                            openRoom(banner.room);
-                        else
-                            setDialog({ kind: 'security' }); setBanner(null); }, children: [banner.sender && data.people.find(p => p.id === banner.sender) ? (0, jsx_runtime_1.jsx)(common_1.Avatar, { p: data.people.find(p => p.id === banner.sender) }) : (0, jsx_runtime_1.jsx)("span", { className: "sora-notice-symbol", children: banner.kind === 'security' ? (0, jsx_runtime_1.jsx)(lucide_react_1.KeyRound, { size: 20 }) : banner.kind === 'member' ? (0, jsx_runtime_1.jsx)(lucide_react_1.UsersRound, { size: 20 }) : (0, jsx_runtime_1.jsx)(lucide_react_1.MessageCircle, { size: 20 }) }), (0, jsx_runtime_1.jsxs)("span", { className: "sora-notice-copy", children: [(0, jsx_runtime_1.jsxs)("span", { className: "sora-notice-title", children: [(0, jsx_runtime_1.jsx)("strong", { children: banner.title }), (banner.count || 0) > 1 && (0, jsx_runtime_1.jsx)("em", { children: banner.count })] }), banner.context && (0, jsx_runtime_1.jsx)("small", { children: banner.context }), (0, jsx_runtime_1.jsx)("span", { className: "sora-notice-preview", dir: "auto", children: banner.body })] })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "sora-notice-close", "aria-label": (0, lang_1.t)('Close'), onClick: () => setBanner(null), children: (0, jsx_runtime_1.jsx)(lucide_react_1.X, { size: 17 }) })] }, banner.id), toast && (0, jsx_runtime_1.jsxs)("div", { className: "toast", role: "status", children: [toast, (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.X, label: "Close", action: () => setToast('') })] })] });
+                                        setOpen(false); } }, room.id) : (0, jsx_runtime_1.jsx)(common_1.Empty, { icon: tab === 'calls' ? lucide_react_1.Phone : tab === 'communities' ? lucide_react_1.UsersRound : tab === 'channels' ? lucide_react_1.Radio : tab === 'updates' ? lucide_react_1.CircleDashed : lucide_react_1.MessageCircle, title: tab === 'calls' ? 'Voice and video calls' : tab === 'communities' ? 'Communities' : tab === 'updates' ? 'Status' : tab === 'channels' ? 'Discover channels' : 'SoraChat', description: tab === 'communities' ? 'Bring related groups together in one place.' : tab === 'updates' ? 'Status updates disappear after 24 hours.' : tab === 'chats' ? 'Choose a chat or start a new conversation.' : undefined, children: tab === 'calls' && (0, jsx_runtime_1.jsx)("button", { className: "primary", onClick: () => setDialog({ kind: 'directory', mode: 'call' }), children: (0, lang_1.t)('New call') }) }) })] }), (0, jsx_runtime_1.jsxs)("nav", { className: "mobile-tabs", "aria-label": (0, lang_1.t)('SoraChat'), style: { '--active-slot': mobile.findIndex(n => n.id === tab || n.id === 'updates' && tab === 'channels' || n.id === 'chats' && tab === 'archived') }, children: [(0, jsx_runtime_1.jsx)("span", { className: "mobile-glass-indicator", "aria-hidden": "true" }), mobile.map(n => (0, jsx_runtime_1.jsxs)("button", { type: "button", className: (tab === n.id || n.id === 'updates' && tab === 'channels' || n.id === 'chats' && tab === 'archived' ? 'active' : ''), onClick: () => view(n.id), children: [n.id === 'you' ? (0, jsx_runtime_1.jsx)(common_1.Avatar, { p: data.me, small: true }) : (0, jsx_runtime_1.jsx)(n.i, { size: 22, strokeWidth: 1.8 }), (0, jsx_runtime_1.jsx)("span", { children: (0, lang_1.t)(n.l) }), n.id === 'chats' && unreadTotal > 0 && (0, jsx_runtime_1.jsx)("em", { className: "tab-badge", children: unreadTotal > 99 ? '99+' : unreadTotal }), n.id === 'calls' && missedCalls > 0 && (0, jsx_runtime_1.jsx)("em", { className: "tab-badge", children: missedCalls > 99 ? '99+' : missedCalls })] }, n.id))] })] }), dialog && (0, jsx_runtime_1.jsx)(dialogs_1.Dialogs, { value: dialog }, [dialog.kind, dialog.id, dialog.mode, dialog.message?.id].join('/')), calls.overlay, banner && (0, jsx_runtime_1.jsxs)("aside", { className: 'sora-notice ' + banner.kind, role: "status", "aria-live": "polite", children: [(0, jsx_runtime_1.jsxs)("button", { type: "button", className: "sora-notice-main", "aria-label": (0, lang_1.t)(banner.room ? 'Open' : 'Security alerts'), onClick: () => {
+                            if (banner.room) {
+                                if (banner.kind === 'mention' && banner.id.startsWith('mention:')) {
+                                    try {
+                                        sessionStorage.setItem('sora-mention-focus', JSON.stringify({ room: banner.room, id: banner.id.slice(8) }));
+                                    }
+                                    catch { }
+                                }
+                                openRoom(banner.room);
+                                if (banner.kind === 'mention')
+                                    window.dispatchEvent(new CustomEvent('sora-focus-mention', { detail: { room: banner.room, id: banner.id.slice(8) } }));
+                            }
+                            else
+                                setDialog({ kind: 'security' });
+                            setBanner(null);
+                        }, children: [banner.sender && data.people.find(p => p.id === banner.sender) ? (0, jsx_runtime_1.jsx)(common_1.Avatar, { p: data.people.find(p => p.id === banner.sender) }) : (0, jsx_runtime_1.jsx)("span", { className: "sora-notice-symbol", children: banner.kind === 'security' ? (0, jsx_runtime_1.jsx)(lucide_react_1.KeyRound, { size: 20 }) : banner.kind === 'member' ? (0, jsx_runtime_1.jsx)(lucide_react_1.UsersRound, { size: 20 }) : (0, jsx_runtime_1.jsx)(lucide_react_1.MessageCircle, { size: 20 }) }), (0, jsx_runtime_1.jsxs)("span", { className: "sora-notice-copy", children: [(0, jsx_runtime_1.jsxs)("span", { className: "sora-notice-title", children: [(0, jsx_runtime_1.jsx)("strong", { children: banner.title }), (banner.count || 0) > 1 && (0, jsx_runtime_1.jsx)("em", { children: banner.count })] }), banner.context && (0, jsx_runtime_1.jsx)("small", { children: banner.context }), (0, jsx_runtime_1.jsx)("span", { className: "sora-notice-preview", dir: "auto", children: banner.body })] })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "sora-notice-close", "aria-label": (0, lang_1.t)('Close'), onClick: () => setBanner(null), children: (0, jsx_runtime_1.jsx)(lucide_react_1.X, { size: 17 }) })] }, banner.id), toast && (0, jsx_runtime_1.jsxs)("div", { className: "toast", role: "status", children: [toast, (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.X, label: "Close", action: () => setToast('') })] })] });
 }
 (0, client_1.createRoot)(document.getElementById('root')).render((0, jsx_runtime_1.jsx)(App, {}));
 if ('serviceWorker' in navigator && window.isSecureContext)
@@ -75891,6 +75923,12 @@ Choose a chat or start a new conversation.|یک گفتگو را انتخاب ک�
 No messages yet|هنوز پیامی نیست|لا توجد رسائل بعد
 Send the first message.|اولین پیام را بفرستید.|أرسل الرسالة الأولى.
 Type a message|پیامی بنویسید|اكتب رسالة
+Mentioned you|شما را منشن کرد|أشار إليك
+Unread mentions|منشن‌های دیده‌نشده|الإشارات غير المقروءة
+Mention people|منشن کردن اعضای گروه|الإشارة إلى أعضاء المجموعة
+Jump to next mention|رفتن به منشن بعدی|الانتقال إلى الإشارة التالية
+Unread messages|پیام‌های خوانده‌نشده|الرسائل غير المقروءة
+Load newer messages|بارگذاری پیام‌های جدیدتر|تحميل رسائل أحدث
 Jump to latest message|رفتن به آخرین پیام|الانتقال إلى أحدث رسالة
 Send|ارسال|إرسال
 Attach|پیوست|إرفاق
@@ -76686,7 +76724,7 @@ function Sidebar() {
         dialog({ kind: 'settings' });
     else
         dialog({ kind: 'directory', mode: tab === 'calls' ? 'call' : undefined }); };
-    const rows = data.rooms.filter(r => r.kind !== 'channel' && !!r.archived === (tab === 'archived') && (filter === 'All' || filter === 'Unread' && r.unread > 0 || filter === 'Favorites' && !!r.favorite || filter === 'Groups' && r.kind === 'group' || data.lists.some(l => l.id === filter && l.rooms.includes(r.id))) && [(0, common_1.roomName)(data, r), r.last_body || ''].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase()));
+    const rows = data.rooms.filter(r => r.kind !== 'channel' && !!r.archived === (tab === 'archived') && (filter === 'All' || filter === 'Unread' && (r.unread > 0 || r.mentions_unseen > 0) || filter === 'Favorites' && !!r.favorite || filter === 'Groups' && r.kind === 'group' || data.lists.some(l => l.id === filter && l.rooms.includes(r.id))) && [(0, common_1.roomName)(data, r), r.last_body || ''].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase()));
     const followers = new Set(data.rooms.filter(r => r.kind === 'channel').map(r => r.id));
     const channels = data.channels.filter(c => c.title.toLocaleLowerCase().includes(query.toLocaleLowerCase()));
     const channelSection = (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("div", { className: "section-title", children: [(0, jsx_runtime_1.jsx)("h3", { children: (0, lang_1.t)('Channels') }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Plus, label: "New channel", action: () => dialog({ kind: 'channel' }) })] }), channels.filter(c => followers.has(c.id)).map(c => (0, jsx_runtime_1.jsxs)("button", { className: "person-row", onClick: () => openRoom(c.id), children: [(0, jsx_runtime_1.jsx)(common_1.Avatar, { name: c.title, kind: "channel" }), (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: c.title }), (0, jsx_runtime_1.jsxs)("small", { children: [(0, lang_1.count)(c.followers), " ", (0, lang_1.t)('Followers')] })] })] }, c.id)), channels.some(c => !followers.has(c.id)) && (0, jsx_runtime_1.jsx)("h4", { className: "section-label", children: (0, lang_1.t)('Discover channels') }), channels.filter(c => !followers.has(c.id)).map(c => (0, jsx_runtime_1.jsxs)("div", { className: "person-row", children: [(0, jsx_runtime_1.jsx)(common_1.Avatar, { name: c.title, kind: "channel" }), (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: c.title }), (0, jsx_runtime_1.jsxs)("small", { children: [(0, lang_1.count)(c.followers), " ", (0, lang_1.t)('Followers')] })] }), (0, jsx_runtime_1.jsx)("button", { className: "follow", onClick: () => run(async () => { await (0, api_1.api)('/rooms/' + c.id + '/follow', { follow: true }); await refresh(); }), children: (0, lang_1.t)('Follow') })] }, c.id)), !channels.length && (0, jsx_runtime_1.jsx)("button", { className: "text-button", onClick: () => dialog({ kind: 'channel' }), children: (0, lang_1.t)('New channel') })] });
@@ -76888,7 +76926,7 @@ function ChatRow({ r }) {
                             dialog({ kind: 'unlock-chat', id: r.id });
                         else
                             setPeek(true); }, onPointerDown: begin, onPointerMove: move, onPointerUp: end, onPointerCancel: cancel, onPointerLeave: () => { if (gesture.current.down && !gesture.current.drag)
-                            clear(); }, children: [(0, jsx_runtime_1.jsx)(common_1.RoomAvatar, { room: r }), (0, jsx_runtime_1.jsxs)("span", { className: "chat-copy", children: [(0, jsx_runtime_1.jsxs)("span", { className: "chat-top", children: [(0, jsx_runtime_1.jsx)("b", { dir: "auto", children: (0, common_1.roomName)(data, r) }), (0, jsx_runtime_1.jsx)("time", { children: r.last_at ? (0, common_1.roomTime)(r.last_at) : '' })] }), (0, jsx_runtime_1.jsxs)("span", { className: "chat-bottom", children: [(0, jsx_runtime_1.jsxs)("span", { className: "preview", children: [!r.last_system && r.last_sender === data.me.id && (r.receipt === 'sent' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 15 }) : (0, jsx_runtime_1.jsx)(lucide_react_1.CheckCheck, { className: r.receipt === 'read' ? 'read' : '', size: 16 })), (0, jsx_runtime_1.jsx)("span", { dir: "auto", children: last || (r.kind === 'saved' ? (0, lang_1.t)('Message yourself') : (0, lang_1.t)('No messages yet')) })] }), (0, jsx_runtime_1.jsxs)("span", { className: "row-bits", children: [!!r.muted && (0, jsx_runtime_1.jsx)(lucide_react_1.VolumeX, { size: 13 }), " ", !!r.pinned && (0, jsx_runtime_1.jsx)(lucide_react_1.Pin, { size: 13, fill: "currentColor" }), r.unread > 0 && (0, jsx_runtime_1.jsx)("em", { children: (0, lang_1.count)(r.unread) })] })] })] })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "row-more", "aria-label": (0, lang_1.t)('Options') + ' · ' + (0, common_1.roomName)(data, r), onClick: e => { e.stopPropagation(); clear(); closeSwipe(); dialog({ kind: 'room-menu', id: r.id }); }, children: (0, jsx_runtime_1.jsx)(lucide_react_1.Ellipsis, { size: 17 }) })] }), peek && (0, jsx_runtime_1.jsx)(ChatPeek, { room: r, close: () => { setPeek(false); gesture.current = newGesture(); suppressClick.current = false; } })] });
+                            clear(); }, children: [(0, jsx_runtime_1.jsx)(common_1.RoomAvatar, { room: r }), (0, jsx_runtime_1.jsxs)("span", { className: "chat-copy", children: [(0, jsx_runtime_1.jsxs)("span", { className: "chat-top", children: [(0, jsx_runtime_1.jsx)("b", { dir: "auto", children: (0, common_1.roomName)(data, r) }), (0, jsx_runtime_1.jsx)("time", { children: r.last_at ? (0, common_1.roomTime)(r.last_at) : '' })] }), (0, jsx_runtime_1.jsxs)("span", { className: "chat-bottom", children: [(0, jsx_runtime_1.jsxs)("span", { className: "preview", children: [!r.last_system && r.last_sender === data.me.id && (r.receipt === 'sent' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 15 }) : (0, jsx_runtime_1.jsx)(lucide_react_1.CheckCheck, { className: r.receipt === 'read' ? 'read' : '', size: 16 })), (0, jsx_runtime_1.jsx)("span", { dir: "auto", children: last || (r.kind === 'saved' ? (0, lang_1.t)('Message yourself') : (0, lang_1.t)('No messages yet')) })] }), (0, jsx_runtime_1.jsxs)("span", { className: "row-bits", children: [!!r.muted && (0, jsx_runtime_1.jsx)(lucide_react_1.VolumeX, { size: 13 }), " ", !!r.pinned && (0, jsx_runtime_1.jsx)(lucide_react_1.Pin, { size: 13, fill: "currentColor" }), r.kind === 'group' && r.mentions_unseen > 0 && (0, jsx_runtime_1.jsxs)("span", { className: "chat-mention-count", "aria-label": (0, lang_1.t)('Unread mentions') + ' ' + r.mentions_unseen, children: ["@", r.mentions_unseen > 99 ? '99+' : (0, lang_1.count)(r.mentions_unseen)] }), r.unread > 0 && (0, jsx_runtime_1.jsx)("em", { children: (0, lang_1.count)(r.unread) })] })] })] })] }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "row-more", "aria-label": (0, lang_1.t)('Options') + ' · ' + (0, common_1.roomName)(data, r), onClick: e => { e.stopPropagation(); clear(); closeSwipe(); dialog({ kind: 'room-menu', id: r.id }); }, children: (0, jsx_runtime_1.jsx)(lucide_react_1.Ellipsis, { size: 17 }) })] }), peek && (0, jsx_runtime_1.jsx)(ChatPeek, { room: r, close: () => { setPeek(false); gesture.current = newGesture(); suppressClick.current = false; } })] });
 }
 
 },
@@ -77042,14 +77080,30 @@ const common_1 = __require(20);
 const composer_1 = __require(28);
 const VideoNoteCapture_1 = __require(29);
 const swipeReply_cjs_1 = __require(31);
-const voice_1 = __require(32);
-const voiceQueue_1 = __require(33);
-const PhotoViewer_1 = __require(34);
+const mentions_cjs_1 = __require(32);
+const voice_1 = __require(33);
+const voiceQueue_1 = __require(34);
+const PhotoViewer_1 = __require(35);
 const presence_1 = __require(21);
 exports.reactionSet = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🎉', '🔥', '👏', '💚'];
 const messageLabel = (m) => m.deleted ? (0, lang_1.t)('This message was deleted') : m.body || (m.file ? (0, lang_1.t)(m.file.type.startsWith('image/') ? 'Photo' : m.file.type.startsWith('audio/') ? 'Voice message' : m.file.type.startsWith('video/') ? 'Video' : 'Document') : '');
 exports.messageLabel = messageLabel;
-function LinkedText({ text }) { return (0, jsx_runtime_1.jsx)(jsx_runtime_1.Fragment, { children: text.split(/(https?:\/\/[^\s<>]+)/gi).map((part, i) => /^https?:\/\//i.test(part) ? (0, jsx_runtime_1.jsx)("a", { href: part, target: "_blank", rel: "noopener noreferrer", children: part }, i) : (0, jsx_runtime_1.jsx)(react_1.default.Fragment, { children: part }, i)) }); }
+function LinkedText({ text, room }) {
+    const { data } = (0, common_1.useApp)();
+    const usernames = new Set((room?.members || []).map(id => data.people.find(p => p.id === id)?.username.toLowerCase()).filter(Boolean));
+    let offset = 0;
+    return (0, jsx_runtime_1.jsx)(jsx_runtime_1.Fragment, { children: text.split(/(https?:\/\/[^\s<>]+|@[a-z0-9][a-z0-9._-]{2,47})/gi).map((part, i) => {
+            const begin = offset;
+            offset += part.length;
+            if (/^https?:\/\//i.test(part))
+                return (0, jsx_runtime_1.jsx)("a", { href: part, target: "_blank", rel: "noopener noreferrer", children: part }, i);
+            if (part.startsWith('@') && usernames.has(part.slice(1).toLowerCase()) &&
+                (begin === 0 || !/[\p{L}\p{N}_.@-]/u.test(text[begin - 1])) &&
+                (offset === text.length || !/[\p{L}\p{N}_.-]/u.test(text[offset])))
+                return (0, jsx_runtime_1.jsx)("span", { className: "sora-inline-mention", dir: "ltr", children: part }, i);
+            return (0, jsx_runtime_1.jsx)(react_1.default.Fragment, { children: part }, i);
+        }) });
+}
 function MediaFile({ file, messageId, onPhotoOpen }) {
     const [standalone, setStandalone] = (0, react_1.useState)(false);
     const url = '/api/files/' + file.id;
@@ -77145,7 +77199,7 @@ function Bubble({ m, group, open, onPhotoOpen, onSwipeReply, canReply, delivery 
     const name = (id) => data.people.find(p => p.id === id)?.name || '';
     if (m.system)
         return (0, jsx_runtime_1.jsx)("div", { className: "system-line", children: (0, jsx_runtime_1.jsx)("span", { children: (0, presence_1.memberJoinText)(name(m.sender), data.rooms.find(r => r.id === m.room)?.title || (0, lang_1.t)('the group')) }) });
-    return (0, jsx_runtime_1.jsx)("div", { className: 'msg-line ' + (mine ? 'mine' : 'theirs'), children: (0, jsx_runtime_1.jsxs)("div", { className: "sora-swipe-shell", children: [swipeAllowed && (0, jsx_runtime_1.jsx)("span", { className: 'sora-swipe-reply-indicator' + ((0, swipeReply_cjs_1.replySwipeReady)(swipeX, 0) ? ' is-ready' : ''), style: { opacity: isSwiping ? Math.min(1, swipeX / 45) : 0 }, "aria-hidden": "true", children: (0, jsx_runtime_1.jsx)(lucide_react_1.Reply, { size: 19, strokeWidth: 2.2 }) }), (0, jsx_runtime_1.jsxs)("article", { className: 'bubble ' + (m.file ? 'has-file ' : '') + (pressing ? 'pressing ' : '') + (isSwiping ? 'sora-swiping' : 'sora-swipe-settle'), style: { transform: swipeX ? `translate3d(${swipeX}px,0,0)` : undefined }, "data-message-id": m.id, tabIndex: 0, onContextMenu: e => { e.preventDefault(); if (!isSwiping)
+    return (0, jsx_runtime_1.jsx)("div", { className: 'msg-line ' + (mine ? 'mine' : 'theirs'), children: (0, jsx_runtime_1.jsxs)("div", { className: "sora-swipe-shell", children: [swipeAllowed && (0, jsx_runtime_1.jsx)("span", { className: 'sora-swipe-reply-indicator' + ((0, swipeReply_cjs_1.replySwipeReady)(swipeX, 0) ? ' is-ready' : ''), style: { opacity: isSwiping ? Math.min(1, swipeX / 45) : 0 }, "aria-hidden": "true", children: (0, jsx_runtime_1.jsx)(lucide_react_1.Reply, { size: 19, strokeWidth: 2.2 }) }), (0, jsx_runtime_1.jsxs)("article", { className: 'bubble ' + (m.file ? 'has-file ' : '') + (pressing ? 'pressing ' : '') + (isSwiping ? 'sora-swiping' : 'sora-swipe-settle'), style: { transform: swipeX ? `translate3d(${swipeX}px,0,0)` : undefined }, "data-message-id": m.id, "data-message-seq": m.seq, tabIndex: 0, onContextMenu: e => { e.preventDefault(); if (!isSwiping)
                         open(); }, onDragStart: e => e.preventDefault(), onPointerDown: pointerDown, onPointerMove: pointerMove, onPointerUp: pointerUp, onPointerCancel: pointerCancel, onClickCapture: e => { if (suppressClick.current) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -77156,11 +77210,11 @@ function Bubble({ m, group, open, onPhotoOpen, onSwipeReply, canReply, delivery 
                     } }, children: [group && !mine && (0, jsx_runtime_1.jsx)("b", { className: "sender-name", children: name(m.sender) }), m.forwarded && !m.deleted && (0, jsx_runtime_1.jsxs)("small", { className: "forwarded", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Forward, { size: 13 }), (0, lang_1.t)('Forwarded')] }), m.quote && !m.deleted && (0, jsx_runtime_1.jsxs)("blockquote", { children: [(0, jsx_runtime_1.jsx)("b", { children: name(m.quote.sender) }), (0, jsx_runtime_1.jsx)("span", { dir: "auto", children: m.quote.deleted ? (0, lang_1.t)('This message was deleted') : m.quote.body || (0, lang_1.t)('Document') })] }), m.file && (0, jsx_runtime_1.jsx)(MediaFile, { file: m.file, messageId: m.id, onPhotoOpen: id => { if (longPressed.current) {
                                 longPressed.current = false;
                                 return;
-                            } onPhotoOpen(id); } }), m.deleted ? (0, jsx_runtime_1.jsxs)("i", { className: "deleted", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Ban, { size: 15 }), (0, lang_1.t)('This message was deleted')] }) : m.body && (0, jsx_runtime_1.jsx)("span", { className: "bubble-body", dir: "auto", children: (0, jsx_runtime_1.jsx)(LinkedText, { text: m.body }) }), (0, jsx_runtime_1.jsxs)("span", { className: "msg-meta", children: [m.starred && (0, jsx_runtime_1.jsx)(lucide_react_1.Star, { size: 11, fill: "currentColor" }), m.edited && !m.deleted && (0, lang_1.t)('Edited') + ' ', (0, lang_1.clock)(m.created), mine && (delivery === 'sending' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Clock3, { size: 14 }) : delivery === 'failed' ? (0, jsx_runtime_1.jsx)(lucide_react_1.AlertCircle, { size: 14 }) : delivery === 'sent' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 14 }) : deliveredAll || readAll ? (0, jsx_runtime_1.jsx)(lucide_react_1.CheckCheck, { className: readAll ? 'read' : '', size: 16 }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 14 }))] }), m.reactions.length > 0 && (0, jsx_runtime_1.jsxs)("button", { className: "reactions", onClick: open, "aria-label": (0, lang_1.t)('Reactions'), children: [[...new Set(m.reactions.map(x => x.emoji))].join(' '), m.reactions.length > 1 && ' ' + (0, lang_1.count)(m.reactions.length)] }), !m.deleted && (0, jsx_runtime_1.jsx)("button", { className: "bubble-more", "aria-label": (0, lang_1.t)('Options'), onClick: open, children: (0, jsx_runtime_1.jsx)(lucide_react_1.Ellipsis, { size: 15 }) })] })] }) });
+                            } onPhotoOpen(id); } }), m.deleted ? (0, jsx_runtime_1.jsxs)("i", { className: "deleted", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Ban, { size: 15 }), (0, lang_1.t)('This message was deleted')] }) : m.body && (0, jsx_runtime_1.jsx)("span", { className: "bubble-body", dir: "auto", children: (0, jsx_runtime_1.jsx)(LinkedText, { text: m.body, room: data.rooms.find(r => r.id === m.room) }) }), (0, jsx_runtime_1.jsxs)("span", { className: "msg-meta", children: [m.starred && (0, jsx_runtime_1.jsx)(lucide_react_1.Star, { size: 11, fill: "currentColor" }), m.edited && !m.deleted && (0, lang_1.t)('Edited') + ' ', (0, lang_1.clock)(m.created), mine && (delivery === 'sending' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Clock3, { size: 14 }) : delivery === 'failed' ? (0, jsx_runtime_1.jsx)(lucide_react_1.AlertCircle, { size: 14 }) : delivery === 'sent' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 14 }) : deliveredAll || readAll ? (0, jsx_runtime_1.jsx)(lucide_react_1.CheckCheck, { className: readAll ? 'read' : '', size: 16 }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 14 }))] }), m.reactions.length > 0 && (0, jsx_runtime_1.jsxs)("button", { className: "reactions", onClick: open, "aria-label": (0, lang_1.t)('Reactions'), children: [[...new Set(m.reactions.map(x => x.emoji))].join(' '), m.reactions.length > 1 && ' ' + (0, lang_1.count)(m.reactions.length)] }), !m.deleted && (0, jsx_runtime_1.jsx)("button", { className: "bubble-more", "aria-label": (0, lang_1.t)('Options'), onClick: open, children: (0, jsx_runtime_1.jsx)(lucide_react_1.Ellipsis, { size: 15 }) })] })] }) });
 }
 function Thread({ room, back, quoted }) {
     const { data, revision, refresh, run, dialog, say, connected, startCall } = (0, common_1.useApp)(), [items, setItems] = (0, react_1.useState)([]), [more, setMore] = (0, react_1.useState)(false), [busy, setBusy] = (0, react_1.useState)(false);
-    const [draft, setDraft] = (0, react_1.useState)(''), [quote, setQuote] = (0, react_1.useState)(null), [pop, setPop] = (0, react_1.useState)(''), [search, setSearch] = (0, react_1.useState)(false), [needle, setNeedle] = (0, react_1.useState)(''), [typing, setTyping] = (0, react_1.useState)('');
+    const [draft, setDraft] = (0, react_1.useState)(''), [mentionChoice, setMentionChoice] = (0, react_1.useState)(0), [mentionSearch, setMentionSearch] = (0, react_1.useState)(null), [quote, setQuote] = (0, react_1.useState)(null), [pop, setPop] = (0, react_1.useState)(''), [search, setSearch] = (0, react_1.useState)(false), [needle, setNeedle] = (0, react_1.useState)(''), [typing, setTyping] = (0, react_1.useState)('');
     const [voicePhase, setVoicePhase] = (0, react_1.useState)('idle');
     const [voiceLocked, setVoiceLocked] = (0, react_1.useState)(false), [voicePaused, setVoicePaused] = (0, react_1.useState)(false);
     const [voiceStream, setVoiceStream] = (0, react_1.useState)(null);
@@ -77170,7 +77224,12 @@ function Thread({ room, back, quoted }) {
     const active = (0, react_1.useRef)(true), bottom = (0, react_1.useRef)(null), list = (0, react_1.useRef)(null), flow = (0, react_1.useRef)(null), input = (0, react_1.useRef)(null), uploadRef = (0, react_1.useRef)(null);
     const near = (0, react_1.useRef)(true), lastType = (0, react_1.useRef)(0), wasRead = (0, react_1.useRef)(0), oldest = (0, react_1.useRef)(0), loadId = (0, react_1.useRef)(0);
     const positioned = (0, react_1.useRef)(false), smoothJump = (0, react_1.useRef)(false), prepend = (0, react_1.useRef)(null);
-    const [historyReady, setHistoryReady] = (0, react_1.useState)(false), [showJump, setShowJump] = (0, react_1.useState)(false);
+    const [historyReady, setHistoryReady] = (0, react_1.useState)(false), [showJump, setShowJump] = (0, react_1.useState)(false), [moreNewer, setMoreNewer] = (0, react_1.useState)(false);
+    const initialUnread = (0, react_1.useRef)(room.kind === 'group' ? (room.first_unread_seq || 0) : 0);
+    const windowFrom = (0, react_1.useRef)(initialUnread.current);
+    const pendingMention = (0, react_1.useRef)(null);
+    const [mentionCount, setMentionCount] = (0, react_1.useState)(room.mentions_unseen || 0);
+    (0, react_1.useEffect)(() => setMentionCount(room.mentions_unseen || 0), [room.mentions_unseen, room.id]);
     const [openedPhoto, setOpenedPhoto] = (0, react_1.useState)(null);
     const recorder = (0, react_1.useRef)(null), stream = (0, react_1.useRef)(null), cancelRec = (0, react_1.useRef)(false);
     const voicePhaseRef = (0, react_1.useRef)('idle');
@@ -77233,21 +77292,49 @@ function Thread({ room, back, quoted }) {
             scroller.scrollTop = previous.top + scroller.scrollHeight - previous.height;
             return;
         }
+        if (pendingMention.current) {
+            const id = pendingMention.current;
+            const node = Array.from(flow.current?.querySelectorAll('[data-message-id]') || []).find(el => el.dataset.messageId === id);
+            if (node) {
+                pendingMention.current = null;
+                near.current = false;
+                setShowJump(true);
+                node.scrollIntoView({ block: 'center', behavior: 'auto' });
+                node.classList.add('sora-mention-focus');
+                setTimeout(() => node.classList.remove('sora-mention-focus'), 1800);
+                void (0, api_1.api)('/mentions/seen', { room: room.id, message: id }).then(result => { if (active.current) {
+                    setMentionCount(result.count);
+                    void refresh();
+                } }).catch(e => say((0, api_1.errorText)(e.message)));
+            }
+            return;
+        }
         if (!positioned.current) {
             positioned.current = true;
-            snapToLatest(); // before paint: no flash at the start of the chat
+            if (initialUnread.current) {
+                const node = Array.from(flow.current?.querySelectorAll('[data-message-seq]') || []).find(el => Number(el.dataset.messageSeq) === initialUnread.current);
+                if (node) {
+                    near.current = false;
+                    setShowJump(true);
+                    node.scrollIntoView({ block: 'start', behavior: 'auto' });
+                }
+                else
+                    snapToLatest();
+            }
+            else
+                snapToLatest();
         }
-        else if (near.current && !smoothJump.current) {
+        else if (near.current && !moreNewer && !smoothJump.current) {
             snapToLatest();
         }
-    }, [historyReady, items, outbox, quote, recording, search]);
+    }, [historyReady, items, outbox, quote, recording, search, moreNewer]);
     (0, react_1.useEffect)(() => {
         const scroller = list.current, content = flow.current;
         if (!historyReady || !scroller || !content)
             return;
         let frame = 0;
         const keepPinned = () => {
-            if (!positioned.current || prepend.current || (!near.current && !smoothJump.current))
+            if (!positioned.current || prepend.current || moreNewer || (!near.current && !smoothJump.current))
                 return;
             cancelAnimationFrame(frame);
             frame = requestAnimationFrame(() => {
@@ -77274,7 +77361,7 @@ function Thread({ room, back, quoted }) {
             viewport?.removeEventListener('resize', keepPinned);
             window.removeEventListener('resize', keepPinned);
         };
-    }, [historyReady, room.id]);
+    }, [historyReady, room.id, moreNewer]);
     function onTimelineScroll() {
         const scroller = list.current;
         if (!scroller || !positioned.current || prepend.current)
@@ -77292,12 +77379,29 @@ function Thread({ room, back, quoted }) {
             return;
         }
         const previouslyNear = near.current;
-        near.current = distance < 100;
-        setShowJump(distance > 140);
+        near.current = distance < 100 && !moreNewer;
+        setShowJump(distance > 140 || moreNewer);
         if (!previouslyNear && near.current)
             window.dispatchEvent(new Event('sora-room-open'));
     }
-    function jumpToLatest() {
+    async function jumpToLatest() {
+        if (moreNewer) {
+            try {
+                const page = await (0, api_1.api)('/messages?room=' + room.id);
+                windowFrom.current = 0;
+                initialUnread.current = 0;
+                near.current = true;
+                positioned.current = true;
+                setItems(page.items);
+                setMore(page.more);
+                setMoreNewer(false);
+                requestAnimationFrame(() => snapToLatest());
+            }
+            catch (e) {
+                say((0, api_1.errorText)(e.message));
+            }
+            return;
+        }
         const scroller = list.current;
         if (!scroller)
             return;
@@ -77323,7 +77427,27 @@ function Thread({ room, back, quoted }) {
     (0, react_1.useEffect)(() => {
         let stopped = false;
         const request = ++loadId.current;
-        const endpoint = '/messages?room=' + room.id + (needle ? '&search=' + encodeURIComponent(needle) : '');
+        // Preserve the initial unread window; avoid unexpectedly jumping to the
+        // latest page when WebSocket revisions arrive while reading older posts.
+        if (positioned.current && windowFrom.current && !needle) {
+            // When the unread window catches up with the live end, append new posts
+            // without replacing the user's scroll position or discarding older pages.
+            if (moreNewer)
+                return;
+            let stopped = false;
+            const latestSeq = items.at(-1)?.seq || windowFrom.current - 1;
+            (0, api_1.api)('/messages?room=' + room.id + '&from=' + (latestSeq + 1)).then(page => {
+                if (stopped || !active.current)
+                    return;
+                if (page.items.length)
+                    setItems(prev => [...prev, ...page.items.filter(m => !prev.some(p => p.id === m.id))]);
+                if (page.moreNewer)
+                    setMoreNewer(true);
+            }).catch(e => { if (!stopped)
+                say((0, api_1.errorText)(e.message)); });
+            return () => { stopped = true; };
+        }
+        const endpoint = '/messages?room=' + room.id + (needle ? '&search=' + encodeURIComponent(needle) : windowFrom.current ? '&from=' + windowFrom.current : '');
         async function reload() {
             let page = await (0, api_1.api)(endpoint), rows = page.items;
             const floor = oldest.current;
@@ -77334,6 +77458,7 @@ function Thread({ room, back, quoted }) {
             if (!stopped && request === loadId.current) {
                 setItems(rows);
                 setMore(page.more);
+                setMoreNewer(!!page.moreNewer);
                 setHistoryReady(true);
             }
         }
@@ -77388,11 +77513,43 @@ function Thread({ room, back, quoted }) {
             catch { }
         }
     }, [room.id, items, historyReady, more, busy, needle]);
+    (0, react_1.useEffect)(() => {
+        const focus = (event) => {
+            const target = event.detail;
+            if (!historyReady || room.kind !== 'group' || target?.room !== room.id || typeof target?.id !== 'string')
+                return;
+            try {
+                sessionStorage.removeItem('sora-mention-focus');
+            }
+            catch { }
+            void jumpToMention(target.id);
+        };
+        window.addEventListener('sora-focus-mention', focus);
+        return () => window.removeEventListener('sora-focus-mention', focus);
+    }, [historyReady, room.id]);
+    (0, react_1.useEffect)(() => {
+        if (!historyReady || room.kind !== 'group')
+            return;
+        let target = null;
+        try {
+            const raw = sessionStorage.getItem('sora-mention-focus');
+            if (raw)
+                target = JSON.parse(raw);
+        }
+        catch { }
+        if (!target || target.room !== room.id)
+            return;
+        try {
+            sessionStorage.removeItem('sora-mention-focus');
+        }
+        catch { }
+        void jumpToMention(target.id);
+    }, [historyReady, room.id]);
     const last = items.at(-1);
     (0, react_1.useEffect)(() => {
         if (!last || needle)
             return;
-        const mark = () => { if (!document.hidden && (!(0, common_1.isMobile)() || !!list.current?.offsetWidth) && wasRead.current < last.seq && near.current) {
+        const mark = () => { if (!document.hidden && (!(0, common_1.isMobile)() || !!list.current?.offsetWidth) && wasRead.current < last.seq && near.current && !moreNewer) {
             wasRead.current = last.seq;
             (0, api_1.api)('/read', { room: room.id, through: last.seq }).catch(() => { wasRead.current = 0; });
         } };
@@ -77401,7 +77558,7 @@ function Thread({ room, back, quoted }) {
         window.addEventListener('focus', mark);
         window.addEventListener('sora-room-open', mark);
         return () => { document.removeEventListener('visibilitychange', mark); window.removeEventListener('focus', mark); window.removeEventListener('sora-room-open', mark); };
-    }, [last?.id, needle, room.id]);
+    }, [last?.id, needle, room.id, moreNewer]);
     (0, react_1.useEffect)(() => {
         let timer;
         function recv(ev) { const e = ev.detail; if (e.type === 'typing' && e.room === room.id) {
@@ -77446,6 +77603,93 @@ function Thread({ room, back, quoted }) {
             setBusy(false);
         }
     }
+    async function newer() {
+        if (!items.length || busy || !moreNewer)
+            return;
+        setBusy(true);
+        const seq = items.at(-1).seq;
+        try {
+            const page = await (0, api_1.api)('/messages?room=' + room.id + '&from=' + (seq + 1));
+            if (!active.current)
+                return;
+            if (page.items.length) {
+                pendingMention.current = page.items[0].id;
+                // Loading newer history must not acknowledge a mention automatically.
+                const focusId = pendingMention.current;
+                pendingMention.current = null;
+                setItems(prev => [...prev, ...page.items.filter(m => !prev.some(p => p.id === m.id))]);
+                requestAnimationFrame(() => {
+                    const node = Array.from(flow.current?.querySelectorAll('[data-message-id]') || []).find(el => el.dataset.messageId === focusId);
+                    if (node) {
+                        near.current = false;
+                        node.scrollIntoView({ block: 'start', behavior: 'auto' });
+                    }
+                });
+            }
+            setMoreNewer(page.moreNewer);
+        }
+        catch (e) {
+            say((0, api_1.errorText)(e.message));
+        }
+        finally {
+            setBusy(false);
+        }
+    }
+    async function jumpToMention(requestedId) {
+        if (busy)
+            return;
+        if (needle) {
+            setNeedle('');
+            setSearch(false);
+        }
+        try {
+            const pending = await (0, api_1.api)('/mentions?room=' + room.id);
+            setMentionCount(pending.count);
+            const next = (requestedId ? pending.items.find(m => m.id === requestedId) : undefined) || pending.items[0];
+            if (!next)
+                return;
+            pendingMention.current = next.id;
+            near.current = false;
+            if (items.some(m => m.id === next.id)) {
+                setItems(prev => [...prev]);
+            }
+            else {
+                const page = await (0, api_1.api)('/messages?room=' + room.id + '&from=' + next.seq);
+                if (!active.current)
+                    return;
+                if (!page.items.some(m => m.id === next.id)) {
+                    pendingMention.current = null;
+                    return;
+                }
+                windowFrom.current = next.seq;
+                setMore(page.more);
+                setMoreNewer(page.moreNewer);
+                setItems(page.items);
+            }
+        }
+        catch (e) {
+            pendingMention.current = null;
+            say((0, api_1.errorText)(e.message));
+        }
+    }
+    function updateMentionSearch(value, caret) {
+        const query = (0, mentions_cjs_1.mentionQuery)(value, caret);
+        setMentionSearch(room.kind === 'group' ? query : null);
+        setMentionChoice(0);
+    }
+    const suggestedMembers = mentionSearch && room.kind === 'group' ? room.members
+        .filter(id => id !== data.me.id).map(id => data.people.find(p => p.id === id)).filter((p) => !!p && !!p.enabled)
+        .filter(p => p.username.toLowerCase().includes(mentionSearch.query) || p.name.toLocaleLowerCase().includes(mentionSearch.query.toLocaleLowerCase()))
+        .slice(0, 10) : [];
+    function chooseMention(p) {
+        const applied = (0, mentions_cjs_1.insertMention)(draft, mentionSearch, p.username);
+        if (!applied)
+            return;
+        setDraft(applied.value);
+        setMentionSearch(null);
+        setMentionChoice(0);
+        requestAnimationFrame(() => { input.current?.focus({ preventScroll: true }); input.current?.setSelectionRange(applied.caret, applied.caret); });
+    }
     async function send(file, name = 'file', retry) {
         if (file && sendingRef.current)
             return;
@@ -77468,6 +77712,7 @@ function Thread({ room, back, quoted }) {
         // Update the UI before the HTTP request (and any background push delivery) completes.
         if (!retry) {
             setDraft('');
+            setMentionSearch(null);
             setQuote(null);
             setPop('');
         }
@@ -77689,9 +77934,9 @@ function Thread({ room, back, quoted }) {
     return (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("header", { className: "thread-head", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.ChevronLeft, label: "Back", className: "mobile-back", action: back }), (0, jsx_runtime_1.jsxs)("div", { className: "peer-info", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "peer-avatar-button", "aria-label": (0, lang_1.t)('Profile photo'), onClick: () => { if (peer?.avatar)
                                     dialog({ kind: 'avatar', id: peer.id, mode: peer.name, room: room.id });
                                 else
-                                    dialog({ kind: 'info', id: room.id }); }, children: (0, jsx_runtime_1.jsx)(common_1.RoomAvatar, { room: room, small: true }) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "peer-name-button", onClick: () => dialog({ kind: 'info', id: room.id }), children: (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: (0, common_1.roomName)(data, room) }), (0, jsx_runtime_1.jsx)("small", { children: typing ? (0, lang_1.t)('Typing…') : room.kind === 'group' ? (0, lang_1.count)(room.members.length) + ' ' + (0, lang_1.t)('Members') : room.kind === 'channel' ? (0, lang_1.t)('Channels') : room.kind === 'saved' ? (0, lang_1.t)('Message yourself') : (0, presence_1.presenceText)(peer, presenceNow) })] }) })] }), (0, jsx_runtime_1.jsxs)("div", { className: "thread-tools", children: [(room.kind === 'direct' || room.kind === 'group') && (0, jsx_runtime_1.jsxs)("span", { className: "call-pair", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Video, label: "Video call", disabled: !connected, action: () => startCall(room.id, true) }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Phone, label: "Voice call", disabled: !connected, action: () => startCall(room.id, false) })] }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Search, label: "Search messages", className: "desktop-only", action: () => { setSearch(!search); setNeedle(''); } }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Ellipsis, label: "More", className: "thread-dots", action: () => dialog({ kind: 'room-menu', id: room.id }) })] })] }), search && (0, jsx_runtime_1.jsxs)("div", { className: "thread-search", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Search, { size: 16 }), (0, jsx_runtime_1.jsx)("input", { autoFocus: true, "aria-label": (0, lang_1.t)('Search messages'), placeholder: (0, lang_1.t)('Search messages'), value: needle, onChange: e => { oldest.current = 0; setNeedle(e.target.value); } }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.X, label: "Close", action: () => { setSearch(false); setNeedle(''); } })] }), (0, jsx_runtime_1.jsxs)("div", { className: "timeline-area", children: [(0, jsx_runtime_1.jsx)("div", { className: "timeline", ref: list, onScroll: onTimelineScroll, onWheel: () => { smoothJump.current = false; }, onTouchStart: () => { smoothJump.current = false; }, onPointerDown: () => { smoothJump.current = false; }, children: (0, jsx_runtime_1.jsxs)("div", { className: "timeline-flow", ref: flow, children: [more && (0, jsx_runtime_1.jsx)("button", { className: "older", disabled: busy, onClick: () => run(older), children: (0, lang_1.t)('Load earlier messages') }), !items.length && (0, jsx_runtime_1.jsx)("div", { className: "timeline-empty", children: (0, jsx_runtime_1.jsx)("span", { children: (0, lang_1.t)(needle ? 'No results' : 'Send the first message.') }) }), displayItems.map(m => { const date = (0, lang_1.day)(m.created), show = prev !== date; prev = date; const outgoing = outbox.find(p => p.message.id === m.id); return (0, jsx_runtime_1.jsxs)(react_1.default.Fragment, { children: [show && (0, jsx_runtime_1.jsx)("div", { className: "date-pill", children: date }), (0, jsx_runtime_1.jsx)(Bubble, { m: m, group: room.kind === 'group', delivery: outgoing?.status, onPhotoOpen: setOpenedPhoto, canReply: writable && !outgoing, onSwipeReply: () => { if (!writable || outgoing || m.deleted || m.system)
+                                    dialog({ kind: 'info', id: room.id }); }, children: (0, jsx_runtime_1.jsx)(common_1.RoomAvatar, { room: room, small: true }) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "peer-name-button", onClick: () => dialog({ kind: 'info', id: room.id }), children: (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: (0, common_1.roomName)(data, room) }), (0, jsx_runtime_1.jsx)("small", { children: typing ? (0, lang_1.t)('Typing…') : room.kind === 'group' ? (0, lang_1.count)(room.members.length) + ' ' + (0, lang_1.t)('Members') : room.kind === 'channel' ? (0, lang_1.t)('Channels') : room.kind === 'saved' ? (0, lang_1.t)('Message yourself') : (0, presence_1.presenceText)(peer, presenceNow) })] }) })] }), (0, jsx_runtime_1.jsxs)("div", { className: "thread-tools", children: [(room.kind === 'direct' || room.kind === 'group') && (0, jsx_runtime_1.jsxs)("span", { className: "call-pair", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Video, label: "Video call", disabled: !connected, action: () => startCall(room.id, true) }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Phone, label: "Voice call", disabled: !connected, action: () => startCall(room.id, false) })] }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Search, label: "Search messages", className: "desktop-only", action: () => { windowFrom.current = 0; initialUnread.current = 0; setMoreNewer(false); setSearch(!search); setNeedle(''); } }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Ellipsis, label: "More", className: "thread-dots", action: () => dialog({ kind: 'room-menu', id: room.id }) })] })] }), search && (0, jsx_runtime_1.jsxs)("div", { className: "thread-search", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Search, { size: 16 }), (0, jsx_runtime_1.jsx)("input", { autoFocus: true, "aria-label": (0, lang_1.t)('Search messages'), placeholder: (0, lang_1.t)('Search messages'), value: needle, onChange: e => { oldest.current = 0; windowFrom.current = 0; initialUnread.current = 0; setMoreNewer(false); setNeedle(e.target.value); } }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.X, label: "Close", action: () => { setSearch(false); setNeedle(''); } })] }), (0, jsx_runtime_1.jsxs)("div", { className: "timeline-area", children: [(0, jsx_runtime_1.jsx)("div", { className: "timeline", ref: list, onScroll: onTimelineScroll, onWheel: () => { smoothJump.current = false; }, onTouchStart: () => { smoothJump.current = false; }, onPointerDown: () => { smoothJump.current = false; }, children: (0, jsx_runtime_1.jsxs)("div", { className: "timeline-flow", ref: flow, children: [more && (0, jsx_runtime_1.jsx)("button", { className: "older", disabled: busy, onClick: () => run(older), children: (0, lang_1.t)('Load earlier messages') }), !items.length && (0, jsx_runtime_1.jsx)("div", { className: "timeline-empty", children: (0, jsx_runtime_1.jsx)("span", { children: (0, lang_1.t)(needle ? 'No results' : 'Send the first message.') }) }), displayItems.map(m => { const date = (0, lang_1.day)(m.created), show = prev !== date; prev = date; const outgoing = outbox.find(p => p.message.id === m.id); return (0, jsx_runtime_1.jsxs)(react_1.default.Fragment, { children: [show && (0, jsx_runtime_1.jsx)("div", { className: "date-pill", children: date }), initialUnread.current === m.seq && (0, jsx_runtime_1.jsx)("div", { className: "sora-unread-divider", children: (0, lang_1.t)('Unread messages') }), (0, jsx_runtime_1.jsx)(Bubble, { m: m, group: room.kind === 'group', delivery: outgoing?.status, onPhotoOpen: setOpenedPhoto, canReply: writable && !outgoing, onSwipeReply: () => { if (!writable || outgoing || m.deleted || m.system)
                                                 return; setQuote(m); setPop(''); input.current?.focus({ preventScroll: true }); }, open: () => { if (!outgoing && !m.deleted && !m.system)
-                                                dialog({ kind: 'message', message: m }); } }), outgoing && (0, jsx_runtime_1.jsx)("div", { className: 'outgoing-state ' + outgoing.status, role: "status", children: outgoing.status === 'sending' ? (0, lang_1.t)('Sending…') : outgoing.status === 'sent' ? (0, lang_1.t)('Sent') : (0, jsx_runtime_1.jsx)("button", { type: "button", onClick: () => { setOutbox(prev => prev.filter(p => p.client !== outgoing.client)); run(() => send(outgoing.file, outgoing.name, outgoing)); }, children: (0, lang_1.t)('Retry') }) })] }, m.id); }), (0, jsx_runtime_1.jsx)("div", { ref: bottom })] }) }), showJump && (0, jsx_runtime_1.jsx)("button", { type: "button", className: "scroll-to-latest", onClick: jumpToLatest, title: (0, lang_1.t)('Jump to latest message'), "aria-label": (0, lang_1.t)('Jump to latest message'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.ArrowDown, { size: 22, strokeWidth: 2 }) })] }), openedPhoto && (0, jsx_runtime_1.jsx)(PhotoViewer_1.PhotoViewer, { photos: visiblePhotos, initialId: openedPhoto, close: () => setOpenedPhoto(null), onReply: message => { setOpenedPhoto(null); setQuote(message); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })); }, onGoToMessage: id => {
+                                                dialog({ kind: 'message', message: m }); } }), outgoing && (0, jsx_runtime_1.jsx)("div", { className: 'outgoing-state ' + outgoing.status, role: "status", children: outgoing.status === 'sending' ? (0, lang_1.t)('Sending…') : outgoing.status === 'sent' ? (0, lang_1.t)('Sent') : (0, jsx_runtime_1.jsx)("button", { type: "button", onClick: () => { setOutbox(prev => prev.filter(p => p.client !== outgoing.client)); run(() => send(outgoing.file, outgoing.name, outgoing)); }, children: (0, lang_1.t)('Retry') }) })] }, m.id); }), moreNewer && (0, jsx_runtime_1.jsx)("button", { type: "button", className: "older sora-newer", disabled: busy, onClick: () => void newer(), children: (0, lang_1.t)('Load newer messages') }), (0, jsx_runtime_1.jsx)("div", { ref: bottom })] }) }), room.kind === 'group' && mentionCount > 0 && (0, jsx_runtime_1.jsxs)("button", { type: "button", className: "sora-jump-mention", onClick: () => void jumpToMention(), title: (0, lang_1.t)('Jump to next mention'), "aria-label": (0, lang_1.t)('Jump to next mention') + ' ' + mentionCount, children: ["@", (0, jsx_runtime_1.jsx)("em", { children: mentionCount > 99 ? '99+' : (0, lang_1.count)(mentionCount) })] }), (showJump || moreNewer) && (0, jsx_runtime_1.jsx)("button", { type: "button", className: "scroll-to-latest", onClick: jumpToLatest, title: (0, lang_1.t)('Jump to latest message'), "aria-label": (0, lang_1.t)('Jump to latest message'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.ArrowDown, { size: 22, strokeWidth: 2 }) })] }), openedPhoto && (0, jsx_runtime_1.jsx)(PhotoViewer_1.PhotoViewer, { photos: visiblePhotos, initialId: openedPhoto, close: () => setOpenedPhoto(null), onReply: message => { setOpenedPhoto(null); setQuote(message); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })); }, onGoToMessage: id => {
                     setOpenedPhoto(null);
                     requestAnimationFrame(() => {
                         const node = Array.from(flow.current?.querySelectorAll('[data-message-id]') || []).find(el => el.dataset.messageId === id);
@@ -77703,14 +77948,39 @@ function Thread({ room, back, quoted }) {
                         window.setTimeout(() => node.classList.remove('sora-photo-message-highlight'), 1900);
                     });
                 } }), writable ? (0, jsx_runtime_1.jsxs)("div", { className: "compose-area", children: [(0, jsx_runtime_1.jsx)("input", { type: "file", ref: uploadRef, hidden: true, onChange: e => { const f = e.target.files?.[0]; e.target.value = ''; if (f)
-                            run(() => send(f, f.name)); } }), quote && (0, jsx_runtime_1.jsxs)("div", { className: "reply-bar", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Reply, { size: 18 }), (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: data.people.find(p => p.id === quote.sender)?.name }), (0, jsx_runtime_1.jsx)("small", { children: (0, exports.messageLabel)(quote) })] }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.X, label: "Cancel", action: () => setQuote(null) })] }), pop && (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsx)("button", { className: "menu-catcher", onClick: () => setPop(''), "aria-label": (0, lang_1.t)('Close') }), (0, jsx_runtime_1.jsx)("div", { className: 'compose-pop ' + (pop === 'emoji' ? 'emoji-grid' : 'menu'), children: pop === 'emoji' ? [...exports.reactionSet, '😊', '👋', '✨', '🎂', '☕', '🌿', '⭐', '🚀'].map(e => (0, jsx_runtime_1.jsx)("button", { onClick: () => { setDraft(s => s + e); setPop(''); input.current?.focus(); }, children: e }, e)) : (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("button", { onClick: () => selectFile('image/*,video/*'), children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Image, {}), (0, lang_1.t)('Photo or video')] }), (0, jsx_runtime_1.jsxs)("button", { onClick: () => selectFile('*/*'), children: [(0, jsx_runtime_1.jsx)(lucide_react_1.FileText, {}), (0, lang_1.t)('Document')] }), (0, jsx_runtime_1.jsxs)("button", { onClick: () => selectFile('image/*', true), children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Camera, {}), (0, lang_1.t)('Camera')] })] }) })] }), (0, jsx_runtime_1.jsxs)("div", { className: 'composer' + (recording ? ' voice-active' : '') + (voiceLocked ? ' voice-is-locked' : ''), children: [!recording && (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Plus, label: "Attach", disabled: busy, action: () => setPop(pop === 'attach' ? '' : 'attach') }), (0, jsx_runtime_1.jsxs)("div", { className: "compose-input", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Smile, label: "Emoji", action: () => setPop(pop === 'emoji' ? '' : 'emoji') }), (0, jsx_runtime_1.jsx)("textarea", { rows: 1, dir: "auto", maxLength: 8000, ref: input, "aria-label": (0, lang_1.t)('Type a message'), placeholder: (0, lang_1.t)('Type a message'), value: draft, onChange: e => { setDraft(e.target.value); if (Date.now() - lastType.current > 1800) {
+                            run(() => send(f, f.name)); } }), quote && (0, jsx_runtime_1.jsxs)("div", { className: "reply-bar", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Reply, { size: 18 }), (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: data.people.find(p => p.id === quote.sender)?.name }), (0, jsx_runtime_1.jsx)("small", { children: (0, exports.messageLabel)(quote) })] }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.X, label: "Cancel", action: () => setQuote(null) })] }), pop && (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsx)("button", { className: "menu-catcher", onClick: () => setPop(''), "aria-label": (0, lang_1.t)('Close') }), (0, jsx_runtime_1.jsx)("div", { className: 'compose-pop ' + (pop === 'emoji' ? 'emoji-grid' : 'menu'), children: pop === 'emoji' ? [...exports.reactionSet, '😊', '👋', '✨', '🎂', '☕', '🌿', '⭐', '🚀'].map(e => (0, jsx_runtime_1.jsx)("button", { onClick: () => { setDraft(s => s + e); setPop(''); input.current?.focus(); }, children: e }, e)) : (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("button", { onClick: () => selectFile('image/*,video/*'), children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Image, {}), (0, lang_1.t)('Photo or video')] }), (0, jsx_runtime_1.jsxs)("button", { onClick: () => selectFile('*/*'), children: [(0, jsx_runtime_1.jsx)(lucide_react_1.FileText, {}), (0, lang_1.t)('Document')] }), (0, jsx_runtime_1.jsxs)("button", { onClick: () => selectFile('image/*', true), children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Camera, {}), (0, lang_1.t)('Camera')] })] }) })] }), suggestedMembers.length > 0 && !recording && (0, jsx_runtime_1.jsx)("div", { className: "sora-mention-picker", role: "listbox", "aria-label": (0, lang_1.t)('Mention people'), children: suggestedMembers.map((p, i) => (0, jsx_runtime_1.jsxs)("button", { type: "button", role: "option", "aria-selected": i === mentionChoice, className: i === mentionChoice ? 'selected' : '', onMouseDown: e => e.preventDefault(), onClick: () => chooseMention(p), children: [(0, jsx_runtime_1.jsx)(common_1.Avatar, { p: p, small: true }), (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: p.name }), (0, jsx_runtime_1.jsxs)("small", { dir: "ltr", children: ["@", p.username] })] })] }, p.id)) }), (0, jsx_runtime_1.jsxs)("div", { className: 'composer' + (recording ? ' voice-active' : '') + (voiceLocked ? ' voice-is-locked' : ''), children: [!recording && (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Plus, label: "Attach", disabled: busy, action: () => setPop(pop === 'attach' ? '' : 'attach') }), (0, jsx_runtime_1.jsxs)("div", { className: "compose-input", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Smile, label: "Emoji", action: () => setPop(pop === 'emoji' ? '' : 'emoji') }), (0, jsx_runtime_1.jsx)("textarea", { rows: 1, dir: "auto", maxLength: 8000, ref: input, "aria-label": (0, lang_1.t)('Type a message'), placeholder: (0, lang_1.t)('Type a message'), value: draft, onChange: e => { setDraft(e.target.value); updateMentionSearch(e.target.value, e.target.selectionStart); if (Date.now() - lastType.current > 1800) {
                                                     lastType.current = Date.now();
                                                     (0, api_1.api)('/typing', { room: room.id }).catch(() => { });
-                                                } }, onKeyDown: e => { if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !(0, common_1.isMobile)()) {
-                                                    e.preventDefault();
-                                                    if (!busy)
-                                                        run(() => send());
-                                                } } })] }), !draft && (0, jsx_runtime_1.jsx)(VideoNoteCapture_1.VideoNoteCapture, { disabled: busy, uploadLimit: data.config.uploadBytes, onPhoto: () => selectFile('image/*', true), onFallbackVideo: () => selectFile('video/*', true), onSend: (blob, name) => run(() => send(blob, name)), onError: say })] }), recording && (0, jsx_runtime_1.jsxs)("div", { className: "voice-recording-panel", role: "status", "aria-live": "off", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "voice-discard", onClick: () => finish(true), "aria-label": (0, lang_1.t)('Delete recording'), title: (0, lang_1.t)('Delete recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { size: 20 }) }), (0, jsx_runtime_1.jsxs)("span", { className: "voice-recording-time", children: [(0, jsx_runtime_1.jsx)("i", { className: voicePaused ? 'voice-dot paused' : 'voice-dot' }), String(Math.floor(seconds / 60)).padStart(2, '0'), ":", String(seconds % 60).padStart(2, '0')] }), voicePhase === 'requesting' ? (0, jsx_runtime_1.jsx)("span", { className: "voice-waiting", children: (0, lang_1.t)('Microphone access…') }) : (0, jsx_runtime_1.jsx)(voice_1.LiveVoiceWaveform, { stream: voiceStream, paused: voicePaused }), !voiceLocked ? (0, jsx_runtime_1.jsxs)("span", { className: "voice-slide-cancel", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.ChevronLeft, { size: 17 }), (0, lang_1.t)('Slide to cancel')] }) : (0, jsx_runtime_1.jsx)("button", { type: "button", className: "voice-pause", onClick: toggleVoicePause, "aria-label": (0, lang_1.t)(voicePaused ? 'Resume recording' : 'Pause recording'), title: (0, lang_1.t)(voicePaused ? 'Resume recording' : 'Pause recording'), children: voicePaused ? (0, jsx_runtime_1.jsx)(lucide_react_1.Play, { size: 19, fill: "currentColor" }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Pause, { size: 19, fill: "currentColor" }) })] }), !recording && draft.trim() && (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Send, label: "Send", className: "send has-draft", disabled: busy, action: () => run(() => send()) }), recording && voiceLocked && (0, jsx_runtime_1.jsx)("button", { type: "button", className: "icon send voice-submit", onClick: () => finish(false), "aria-label": (0, lang_1.t)('Finish recording'), title: (0, lang_1.t)('Finish recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { size: 20 }) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: 'icon send voice-mic' + (recording ? ' is-live' : '') + (voiceLocked ? ' is-hidden' : ''), disabled: busy && !recording || !!draft.trim(), onPointerDown: onVoicePointerDown, onPointerMove: onVoicePointerMove, onPointerUp: onVoicePointerUp, onPointerCancel: onVoicePointerCancel, onContextMenu: e => e.preventDefault(), onClick: event => { if (event.detail !== 0)
+                                                } }, onClick: e => updateMentionSearch(draft, e.currentTarget.selectionStart), onKeyUp: e => { if (['ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key))
+                                                    updateMentionSearch(draft, e.currentTarget.selectionStart); }, onKeyDown: e => {
+                                                    if (suggestedMembers.length) {
+                                                        if (e.key === 'ArrowDown') {
+                                                            e.preventDefault();
+                                                            setMentionChoice(i => (i + 1) % suggestedMembers.length);
+                                                            return;
+                                                        }
+                                                        if (e.key === 'ArrowUp') {
+                                                            e.preventDefault();
+                                                            setMentionChoice(i => (i + suggestedMembers.length - 1) % suggestedMembers.length);
+                                                            return;
+                                                        }
+                                                        if (e.key === 'Escape') {
+                                                            e.preventDefault();
+                                                            setMentionSearch(null);
+                                                            return;
+                                                        }
+                                                        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                                                            e.preventDefault();
+                                                            chooseMention(suggestedMembers[mentionChoice] || suggestedMembers[0]);
+                                                            return;
+                                                        }
+                                                    }
+                                                    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && !(0, common_1.isMobile)()) {
+                                                        e.preventDefault();
+                                                        if (!busy)
+                                                            run(() => send());
+                                                    }
+                                                } })] }), !draft && (0, jsx_runtime_1.jsx)(VideoNoteCapture_1.VideoNoteCapture, { disabled: busy, uploadLimit: data.config.uploadBytes, onPhoto: () => selectFile('image/*', true), onFallbackVideo: () => selectFile('video/*', true), onSend: (blob, name) => run(() => send(blob, name)), onError: say })] }), recording && (0, jsx_runtime_1.jsxs)("div", { className: "voice-recording-panel", role: "status", "aria-live": "off", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "voice-discard", onClick: () => finish(true), "aria-label": (0, lang_1.t)('Delete recording'), title: (0, lang_1.t)('Delete recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { size: 20 }) }), (0, jsx_runtime_1.jsxs)("span", { className: "voice-recording-time", children: [(0, jsx_runtime_1.jsx)("i", { className: voicePaused ? 'voice-dot paused' : 'voice-dot' }), String(Math.floor(seconds / 60)).padStart(2, '0'), ":", String(seconds % 60).padStart(2, '0')] }), voicePhase === 'requesting' ? (0, jsx_runtime_1.jsx)("span", { className: "voice-waiting", children: (0, lang_1.t)('Microphone access…') }) : (0, jsx_runtime_1.jsx)(voice_1.LiveVoiceWaveform, { stream: voiceStream, paused: voicePaused }), !voiceLocked ? (0, jsx_runtime_1.jsxs)("span", { className: "voice-slide-cancel", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.ChevronLeft, { size: 17 }), (0, lang_1.t)('Slide to cancel')] }) : (0, jsx_runtime_1.jsx)("button", { type: "button", className: "voice-pause", onClick: toggleVoicePause, "aria-label": (0, lang_1.t)(voicePaused ? 'Resume recording' : 'Pause recording'), title: (0, lang_1.t)(voicePaused ? 'Resume recording' : 'Pause recording'), children: voicePaused ? (0, jsx_runtime_1.jsx)(lucide_react_1.Play, { size: 19, fill: "currentColor" }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Pause, { size: 19, fill: "currentColor" }) })] }), !recording && draft.trim() && (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Send, label: "Send", className: "send has-draft", disabled: busy, action: () => run(() => send()) }), recording && voiceLocked && (0, jsx_runtime_1.jsx)("button", { type: "button", className: "icon send voice-submit", onClick: () => finish(false), "aria-label": (0, lang_1.t)('Finish recording'), title: (0, lang_1.t)('Finish recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { size: 20 }) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: 'icon send voice-mic' + (recording ? ' is-live' : '') + (voiceLocked ? ' is-hidden' : ''), disabled: busy && !recording || !!draft.trim(), onPointerDown: onVoicePointerDown, onPointerMove: onVoicePointerMove, onPointerUp: onVoicePointerUp, onPointerCancel: onVoicePointerCancel, onContextMenu: e => e.preventDefault(), onClick: event => { if (event.detail !== 0)
                                     return; if (voicePhaseRef.current === 'idle')
                                     void startVoice(true);
                                 else if (voiceLockedRef.current)
@@ -78118,6 +78388,24 @@ module.exports = {REPLY_SWIPE_THRESHOLD,REPLY_SWIPE_MAX,replySwipeAxis,replySwip
 
 },
 32:function(module,exports,__require){
+// Pure helpers: no DOM dependency, usable in tests and on iOS Safari.
+function mentionQuery(text, caret){
+  if(!Number.isSafeInteger(caret)||caret<0||caret>text.length)return null;
+  const prefix=text.slice(0,caret);
+  const match=/(^|[\s([{])@([\p{L}\p{N}._-]{0,47})$/iu.exec(prefix);
+  if(!match)return null;
+  return {start:caret-match[2].length-1, end:caret, query:match[2].toLowerCase()};
+}
+function insertMention(text,selection,username){
+  if(!selection||!/^[a-z0-9][a-z0-9._-]{2,47}$/i.test(username))return null;
+  const inserted='@'+username+' ';
+  const value=text.slice(0,selection.start)+inserted+text.slice(selection.end);
+  return {value,caret:selection.start+inserted.length};
+}
+module.exports={mentionQuery,insertMention};
+
+},
+33:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -78162,7 +78450,7 @@ const jsx_runtime_1 = __require(1);
 const react_1 = __importStar(__require(4));
 const lucide_react_1 = __require(16);
 const lang_1 = __require(17);
-const voiceQueue_1 = __require(33);
+const voiceQueue_1 = __require(34);
 // A single, reusable HTMLAudioElement is shared by all voice bubbles. On iOS,
 // replacing the source of the SAME unlocked element also gives consecutive
 // messages a better chance of playing under the browser's gesture policy.
@@ -78871,7 +79159,7 @@ function voiceFeedback(kind) {
 }
 
 },
-33:function(module,exports,__require){
+34:function(module,exports,__require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.makeVoiceQueue = makeVoiceQueue;
@@ -78892,7 +79180,7 @@ function adjacentVoice(queue, currentMessageId) {
 }
 
 },
-34:function(module,exports,__require){
+35:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -79358,7 +79646,7 @@ function PhotoViewer({ photos, initialId, close, onGoToMessage, onReply }) {
 }
 
 },
-35:function(module,exports,__require){
+36:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -79396,10 +79684,10 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Dialogs = Dialogs;
 const jsx_runtime_1 = __require(1);
-const StoryViewer_1 = __require(36);
+const StoryViewer_1 = __require(37);
 const api_1 = __require(19);
-const AvatarViewer_1 = __require(37);
-const PhotoViewer_1 = __require(34);
+const AvatarViewer_1 = __require(38);
+const PhotoViewer_1 = __require(35);
 const react_1 = __importStar(__require(4));
 const lucide_react_1 = __require(16);
 const api_2 = __require(19);
@@ -79407,7 +79695,7 @@ const lang_1 = __require(17);
 const common_1 = __require(20);
 const sidebar_1 = __require(24);
 const thread_1 = __require(27);
-const account_1 = __require(38);
+const account_1 = __require(39);
 function Dialogs({ value: v }) {
     if (account_1.accountKinds.includes(v.kind))
         return (0, jsx_runtime_1.jsx)(account_1.AccountDialog, { v: v });
@@ -79572,7 +79860,7 @@ function Gallery({ v }) {
 }
 
 },
-36:function(module,exports,__require){
+37:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -79692,7 +79980,7 @@ function StoryViewer({ id, close }) {
 }
 
 },
-37:function(module,exports,__require){
+38:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -79767,7 +80055,7 @@ function AvatarViewer({ person, name, close }) {
 }
 
 },
-38:function(module,exports,__require){
+39:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -79806,7 +80094,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.accountKinds = void 0;
 exports.AccountDialog = AccountDialog;
 const jsx_runtime_1 = __require(1);
-const AvatarCropper_1 = __require(39);
+const AvatarCropper_1 = __require(40);
 const react_1 = __importStar(__require(4));
 const lucide_react_1 = __require(16);
 const api_1 = __require(19);
@@ -79920,7 +80208,7 @@ function AccountDialog({ v }) {
 }
 
 },
-39:function(module,exports,__require){
+40:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;

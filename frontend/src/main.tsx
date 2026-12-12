@@ -26,7 +26,7 @@ function App(){
   return <Workspace key={state.me.id} initial={state}/>;
 }
 type InAppNotice={
-  id:string;kind:'message'|'member'|'security';room?:string;sender?:string;
+  id:string;kind:'message'|'mention'|'member'|'security';room?:string;sender?:string;
   title:string;context?:string;body:string;count?:number;
 };
 function Workspace({initial}:{initial:Snapshot}){
@@ -129,17 +129,17 @@ function Workspace({initial}:{initial:Snapshot}){
         window.dispatchEvent(new CustomEvent('sora-event',{detail:v}));
         if(v.type==='security')checkSecurity().catch(()=>{});
         const snap=dataRef.current, room=snap.rooms.find(r=>r.id===v.room);
-        if(!document.hidden&&room&&!room.muted&&v.sender!==snap.me.id&&v.type==='message'&&!(viewRef.current.open&&viewRef.current.active===room.id)){
+        if(!document.hidden&&room&&(!room.muted||v.type==='mention')&&v.sender!==snap.me.id&&(v.type==='message'||v.type==='mention')&&!(viewRef.current.open&&viewRef.current.active===room.id)){
           const person=snap.people.find(p=>p.id===v.sender);
           const preview=typeof v.preview==='string'?v.preview.trim().slice(0,180):'';
           const attachment=v.kind==='photo'?t('Photo'):v.kind==='video'?t('Video'):v.kind==='audio'?t('Voice message'):v.kind==='document'?t('Document'):'';
           const sender=typeof v.sender==='string'?v.sender:undefined;
           setBanner(previous=>({
-            id:typeof v.id==='string'?'message:'+v.id:'message:'+Date.now(),kind:'message',room:room.id,sender,
+            id:typeof v.id==='string'?v.type+':'+v.id:v.type+':'+Date.now(),kind:v.type,room:room.id,sender,
             title:person?.name||room.title||'SoraChat',
-            context:['group','channel'].includes(room.kind)&&room.title?room.title:t('New message'),
+            context:v.type==='mention'?t('Mentioned you')+' — '+(room.title||t('Groups')):['group','channel'].includes(room.kind)&&room.title?room.title:t('New message'),
             body:preview||attachment||t('New message'),
-            count:previous?.kind==='message'&&previous.room===room.id?(previous.count||1)+1:1
+            count:previous?.kind===v.type&&previous?.room===room.id?(previous?.count||1)+1:1
           }));
         }
         if(!document.hidden&&room&&!room.muted&&v.type==='member'&&v.user!==snap.me.id){
@@ -169,14 +169,27 @@ function Workspace({initial}:{initial:Snapshot}){
   function openRoom(id:string,quote?:Message,skipLock=false){if(!skipLock){const target=data.rooms.find(r=>r.id===id);if(target?.locked&&!target.unlocked){setDialog({kind:'unlock-chat',id});return;}}setQuoted(quote||null);setActive(id);setOpen(true);setDialog(null);setTab(t=>t==='updates'||t==='channels'?'channels':'chats');}
   const [noticeRoom,setNoticeRoom]=useState(()=>new URLSearchParams(location.search).get('room'));
   useEffect(()=>{
-    const receive=(e:MessageEvent)=>{if(e.origin===location.origin&&typeof e.data?.openRoom==='string'){setNoticeRoom(e.data.openRoom);refresh();}};
+    const params=new URLSearchParams(location.search),mention=params.get('mention'),room=params.get('room');
+    if(room&&mention&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(mention)){
+      try{sessionStorage.setItem('sora-mention-focus',JSON.stringify({room,id:mention}));}catch{}
+    }
+  },[]);
+  useEffect(()=>{
+    const receive=(e:MessageEvent)=>{if(e.origin===location.origin&&typeof e.data?.openRoom==='string'){
+      if(typeof e.data.mention==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(e.data.mention)){
+        try{sessionStorage.setItem('sora-mention-focus',JSON.stringify({room:e.data.openRoom,id:e.data.mention}));}catch{}
+      }
+      setNoticeRoom(e.data.openRoom);
+      if(typeof e.data.mention==='string')window.dispatchEvent(new CustomEvent('sora-focus-mention',{detail:{room:e.data.openRoom,id:e.data.mention}}));
+      refresh();
+    }};
     navigator.serviceWorker?.addEventListener('message',receive);
     return()=>navigator.serviceWorker?.removeEventListener('message',receive);
   },[refresh]);
   useEffect(()=>{
     if(noticeRoom&&data.rooms.some(r=>r.id===noticeRoom)){
       openRoom(noticeRoom);setNoticeRoom(null);
-      const u=new URL(location.href);u.searchParams.delete('room');history.replaceState(history.state,'',u);
+      const u=new URL(location.href);u.searchParams.delete('room');u.searchParams.delete('mention');history.replaceState(history.state,'',u);
     }
   },[noticeRoom,data.rooms]);
   const locale=document.documentElement.lang;
@@ -184,7 +197,7 @@ function Workspace({initial}:{initial:Snapshot}){
     navigator.serviceWorker?.ready.then(reg=>reg.active?.postMessage({language:locale})).catch(()=>{});
   },[locale]);
   useEffect(()=>{
-    const n=data.rooms.reduce((sum,r)=>sum+(!r.muted?r.unread:0),0);
+    const n=data.rooms.reduce((sum,r)=>sum+(!r.muted?r.unread:r.mentions_unseen),0);
     if(n)navigator.setAppBadge?.(n).catch(()=>{});else navigator.clearAppBadge?.().catch(()=>{});
   },[data.rooms]);
   const calls=useCalls(data,say,refresh), room=data.rooms.find(r=>r.id===active);
@@ -198,7 +211,7 @@ function Workspace({initial}:{initial:Snapshot}){
     return()=>{window.removeEventListener('popstate',pop);if(history.state?.soraRoom)history.replaceState(null,'',location.pathname+location.search);};
   },[open]);
   const nav=[{id:'chats',l:'Chats',i:MessagesSquare},{id:'calls',l:'Calls',i:Phone},{id:'updates',l:'Status',i:CircleDashed},{id:'channels',l:'Channels',i:Radio},{id:'communities',l:'Communities',i:UsersRound}] as const;
-  const unreadTotal=data.rooms.filter(r=>!r.muted).reduce((sum,r)=>sum+r.unread,0);
+  const unreadTotal=data.rooms.reduce((sum,r)=>sum+(!r.muted?r.unread:r.mentions_unseen),0);
   const missedCalls=data.callsUnread||0;
   const mobile=[{id:'updates',l:'Updates',i:CircleDashed},{id:'calls',l:'Calls',i:Phone},{id:'communities',l:'Communities',i:UsersRound},{id:'chats',l:'Chats',i:MessagesSquare},{id:'you',l:'You',i:Settings}] as const;
   return <Context.Provider value={{data,tab,active,revision,connected,dialog:setDialog,view,openRoom,refresh,run,say,startCall:calls.start}}>
@@ -208,7 +221,13 @@ function Workspace({initial}:{initial:Snapshot}){
     <nav className="mobile-tabs" aria-label={t('SoraChat')} style={{'--active-slot':mobile.findIndex(n=>n.id===tab||n.id==='updates'&&tab==='channels'||n.id==='chats'&&tab==='archived')} as React.CSSProperties}><span className="mobile-glass-indicator" aria-hidden="true"/>{mobile.map(n=><button type="button" className={(tab===n.id||n.id==='updates'&&tab==='channels'||n.id==='chats'&&tab==='archived'?'active':'')} key={n.id} onClick={()=>view(n.id)}>{n.id==='you'?<Avatar p={data.me} small/>:<n.i size={22} strokeWidth={1.8}/>}<span>{t(n.l)}</span>{n.id==='chats'&&unreadTotal>0&&<em className="tab-badge">{unreadTotal>99?'99+':unreadTotal}</em>}{n.id==='calls'&&missedCalls>0&&<em className="tab-badge">{missedCalls>99?'99+':missedCalls}</em>}</button>)}</nav></div>
     {dialog&&<Dialogs key={[dialog.kind,dialog.id,dialog.mode,dialog.message?.id].join('/')} value={dialog}/>}
     {calls.overlay}{banner&&<aside key={banner.id} className={'sora-notice '+banner.kind} role="status" aria-live="polite">
-      <button type="button" className="sora-notice-main" aria-label={t(banner.room?'Open':'Security alerts')} onClick={()=>{if(banner.room)openRoom(banner.room);else setDialog({kind:'security'});setBanner(null);}}>
+      <button type="button" className="sora-notice-main" aria-label={t(banner.room?'Open':'Security alerts')} onClick={()=>{if(banner.room){
+          if(banner.kind==='mention'&&banner.id.startsWith('mention:')){
+            try{sessionStorage.setItem('sora-mention-focus',JSON.stringify({room:banner.room,id:banner.id.slice(8)}));}catch{}
+          }
+          openRoom(banner.room);
+          if(banner.kind==='mention')window.dispatchEvent(new CustomEvent('sora-focus-mention',{detail:{room:banner.room,id:banner.id.slice(8)}}));
+        }else setDialog({kind:'security'});setBanner(null);}}>
         {banner.sender&&data.people.find(p=>p.id===banner.sender)?<Avatar p={data.people.find(p=>p.id===banner.sender)!}/>:<span className="sora-notice-symbol">{banner.kind==='security'?<KeyRound size={20}/>:banner.kind==='member'?<UsersRound size={20}/>:<MessageCircle size={20}/>}</span>}
         <span className="sora-notice-copy"><span className="sora-notice-title"><strong>{banner.title}</strong>{(banner.count||0)>1&&<em>{banner.count}</em>}</span>{banner.context&&<small>{banner.context}</small>}<span className="sora-notice-preview" dir="auto">{banner.body}</span></span>
       </button>

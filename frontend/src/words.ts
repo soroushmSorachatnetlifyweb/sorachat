@@ -86,6 +86,12 @@ Choose a chat or start a new conversation.|یک گفتگو را انتخاب ک�
 No messages yet|هنوز پیامی نیست|لا توجد رسائل بعد
 Send the first message.|اولین پیام را بفرستید.|أرسل الرسالة الأولى.
 Type a message|پیامی بنویسید|اكتب رسالة
+Mentioned you|شما را منشن کرد|أشار إليك
+Unread mentions|منشن‌های دیده‌نشده|الإشارات غير المقروءة
+Mention people|منشن کردن اعضای گروه|الإشارة إلى أعضاء المجموعة
+Jump to next mention|رفتن به منشن بعدی|الانتقال إلى الإشارة التالية
+Unread messages|پیام‌های خوانده‌نشده|الرسائل غير المقروءة
+Load newer messages|بارگذاری پیام‌های جدیدتر|تحميل رسائل أحدث
 Jump to latest message|رفتن به آخرین پیام|الانتقال إلى أحدث رسالة
 Send|ارسال|إرسال
 Attach|پیوست|إرفاق

@@ -87,6 +87,8 @@ const schema = [
   `CREATE TABLE IF NOT EXISTS messages (seq ${identity}, id TEXT UNIQUE NOT NULL, room TEXT NOT NULL REFERENCES rooms(id), sender TEXT NOT NULL REFERENCES people(id), client TEXT NOT NULL, body TEXT NOT NULL, file_id TEXT REFERENCES files(id), reply TEXT, forwarded INTEGER NOT NULL DEFAULT 0, edited INTEGER NOT NULL DEFAULT 0, deleted INTEGER NOT NULL DEFAULT 0, created BIGINT NOT NULL, UNIQUE(sender,client))`,
   'CREATE INDEX IF NOT EXISTS messages_room ON messages(room,seq)',
   'CREATE INDEX IF NOT EXISTS messages_file ON messages(file_id)',
+  'CREATE TABLE IF NOT EXISTS message_mentions (msg TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE, person TEXT NOT NULL REFERENCES people(id), seen INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(msg,person))',
+  'CREATE INDEX IF NOT EXISTS message_mentions_person ON message_mentions(person,seen,msg)',
   'CREATE TABLE IF NOT EXISTS hidden_messages (msg TEXT NOT NULL REFERENCES messages(id), person TEXT NOT NULL REFERENCES people(id), PRIMARY KEY(msg,person))',
   'CREATE TABLE IF NOT EXISTS deliveries (room TEXT NOT NULL REFERENCES rooms(id), person TEXT NOT NULL REFERENCES people(id), through_seq BIGINT NOT NULL, PRIMARY KEY(room,person))',
   'CREATE TABLE IF NOT EXISTS reactions (msg TEXT NOT NULL REFERENCES messages(id), person TEXT NOT NULL REFERENCES people(id), emoji TEXT NOT NULL, PRIMARY KEY(msg,person))',

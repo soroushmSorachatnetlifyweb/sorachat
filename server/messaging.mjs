@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { read, write, audience, notify, everyone } from './store.mjs';
 import { problem, textField } from './auth.mjs';
+import { syncMentions } from './mentions.mjs';
 export const attachmentLimit = Number(process.env.SORA_UPLOAD_MB || (process.env.NETLIFY==='true' ? 3 : 10)) * 1024*1024;
 const now = () => Date.now();
 const want = n => !n && problem(404,'missing');
@@ -69,6 +70,7 @@ export async function updateRoom(user,id,body) {
       if(!members.includes(departing))problem(404,'missing');
       await db.run('DELETE FROM members WHERE room=? AND person=?',id,departing);
       await db.run('DELETE FROM deliveries WHERE room=? AND person=?',id,departing);
+      await db.run('DELETE FROM message_mentions WHERE person=? AND msg IN (SELECT id FROM messages WHERE room=?)',departing,id);
       await db.run('DELETE FROM list_rooms WHERE room=? AND list_id IN (SELECT id FROM lists WHERE person=?)',id,departing);
       const next=members.filter(m=>m!==departing).sort()[0];
       if(r.owner===departing && next)await db.run('UPDATE rooms SET owner=? WHERE id=?',next,id);
@@ -136,8 +138,12 @@ async function insertMessage(db,user,room,client,body,file,reply,forwarded) {
     const stored=await db.one('SELECT mime FROM files WHERE id=?',file), mime=String(stored?.mime||'');
     kind=mime.startsWith('image/')?'photo':mime.startsWith('video/')?'video':mime.startsWith('audio/')?'audio':'document';
   }
+  const mentioned=await syncMentions(db,id,room,user,body);
   const preview=String(body||'').replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,180);
-  await notify(db,await audience(db,room),{type:'message',room,id,sender:user,kind,preview});
+  const audienceIds=await audience(db,room);
+  const mentionTargets=new Set(mentioned);
+  await notify(db,audienceIds.filter(person=>!mentionTargets.has(person)),{type:'message',room,id,sender:user,kind,preview});
+  if(mentioned.length)await notify(db,mentioned,{type:'mention',room,id,sender:user,kind,preview});
   return {id,created:true};
 }
 export async function sendMessage(user,b) {
@@ -167,6 +173,8 @@ export async function messages(user,room,options={},token='') {
     else if(!options.starred) problem(400,'invalid');
     if(!room){clauses.push('(u.locked=0 OR EXISTS(SELECT 1 FROM room_unlocks ru WHERE ru.person=u.person AND ru.room=m.room AND ru.session_token=? AND ru.expires>?))');args.push(token,Date.now());}
     if(options.before){clauses.push('m.seq<?');args.push(Number(options.before)||0);}
+    const from=room&&!options.before&&!options.search&&Number.isSafeInteger(Number(options.from))&&Number(options.from)>0?Number(options.from):0;
+    if(from){clauses.push('m.seq>=?');args.push(from);}
     if(options.search){clauses.push('LOWER(m.body) LIKE ?');args.push('%'+String(options.search).toLowerCase().slice(0,200)+'%');}
     if(options.starred){clauses.push('EXISTS(SELECT 1 FROM stars s WHERE s.msg=m.id AND s.person=?)');args.push(user);}
     if(options.gallery==='media')clauses.push("(f.mime LIKE 'image/%' OR f.mime LIKE 'video/%' OR f.mime LIKE 'audio/%')");
@@ -177,12 +185,15 @@ export async function messages(user,room,options={},token='') {
       FROM messages m JOIN members u ON u.room=m.room LEFT JOIN files f ON f.id=m.file_id
       LEFT JOIN messages q ON q.id=m.reply AND q.room=m.room
       LEFT JOIN stars s ON s.msg=m.id AND s.person=u.person
-      WHERE ${clauses.join(' AND ')} ORDER BY m.seq DESC LIMIT 61`,...args);
-    const more=rows.length>60;if(more)rows.pop();
+      WHERE ${clauses.join(' AND ')} ORDER BY m.seq ${from?'ASC':'DESC'} LIMIT 61`,...args);
+    const overflow=rows.length>60;if(overflow)rows.pop();
+    const moreNewer=Boolean(from&&overflow);
+    const more=from?Boolean((await db.one(`SELECT m.id FROM messages m JOIN members u ON u.room=m.room
+      WHERE u.person=? AND m.room=? AND m.seq<? AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.msg=m.id AND h.person=u.person) LIMIT 1`,user,room,from))):overflow;
     const ids=rows.map(x=>x.id), rooms=[...new Set(rows.map(x=>x.room))];
     const rx=ids.length?await db.all('SELECT msg,person,emoji FROM reactions WHERE msg IN ('+marks(ids)+')',...ids):[];
     const members=rooms.length?await db.all('SELECT u.room,u.person,u.last_read,COALESCE(d.through_seq,0) AS delivered FROM members u LEFT JOIN deliveries d ON d.room=u.room AND d.person=u.person WHERE u.room IN ('+marks(rooms)+')',...rooms):[];
-    return {more,items:rows.reverse().map(m=>({id:m.id,seq:m.seq,room:m.room,sender:m.sender,body:m.body,created:m.created,system:!!m.system,deleted:!!m.deleted,edited:!!m.edited,forwarded:!!m.forwarded,starred:!!m.starred,
+    return {more,moreNewer,items:(from?rows:rows.reverse()).map(m=>({id:m.id,seq:m.seq,room:m.room,sender:m.sender,body:m.body,created:m.created,system:!!m.system,deleted:!!m.deleted,edited:!!m.edited,forwarded:!!m.forwarded,starred:!!m.starred,
       file:m.fid?{id:m.fid,name:m.fname,type:m.fmime,size:m.fsize}:null,
       quote:m.reply?{sender:m.quote_sender,body:m.quote_body,deleted:!!m.quote_deleted,file:!!m.quote_file}:null,
       deliveredTo:members.filter(u=>u.room===m.room&&(u.person===m.sender||Math.max(u.delivered,u.last_read)>=m.seq)).map(u=>u.person),
@@ -213,9 +224,14 @@ export async function actMessage(user,id,b) {
       else await db.run('INSERT INTO reactions(msg,person,emoji) VALUES(?,?,?) ON CONFLICT(msg,person) DO UPDATE SET emoji=excluded.emoji',id,user,b.value);
     } else {
       if(m.sender!==user)problem(403,'notAllowed');
-      if(b.action==='edit')await db.run('UPDATE messages SET body=?,edited=1 WHERE id=?',textField(b.value,8000),id);
+      if(b.action==='edit'){
+        const body=textField(b.value,8000);
+        await db.run('UPDATE messages SET body=?,edited=1 WHERE id=?',body,id);
+        await syncMentions(db,id,m.room,user,body);
+      }
       else if(b.action==='delete'){
         await db.run("UPDATE messages SET body='',file_id=NULL,reply=NULL,deleted=1 WHERE id=?",id);
+        await db.run('DELETE FROM message_mentions WHERE msg=?',id);
         await db.run('DELETE FROM reactions WHERE msg=?',id);await db.run('DELETE FROM stars WHERE msg=?',id);
         if(m.file_id)await db.run('DELETE FROM files WHERE id=? AND NOT EXISTS(SELECT 1 FROM messages WHERE file_id=?)',m.file_id,m.file_id);
       }else problem(400,'invalid');

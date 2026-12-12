@@ -24,7 +24,9 @@ export async function snapshot(id, pushKey, token='') {
     const me=people.find(u=>u.id===id);
     const rooms=await db.all(`SELECT r.id,r.kind,r.title,r.owner,r.created,u.favorite,u.archived,u.pinned,u.muted,u.last_read,u.locked,
         m.seq AS last_seq,m.body AS last_body,m.created AS last_at,m.sender AS last_sender,m.system AS last_system,m.deleted AS last_deleted,f.mime AS last_mime,
-        (SELECT COUNT(*) FROM messages n WHERE n.room=r.id AND n.seq>u.last_read AND n.sender<>u.person AND n.deleted=0 AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.msg=n.id AND h.person=u.person)) AS unread
+        (SELECT COUNT(*) FROM messages n WHERE n.room=r.id AND n.seq>u.last_read AND n.sender<>u.person AND n.deleted=0 AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.msg=n.id AND h.person=u.person)) AS unread,
+        (SELECT MIN(n.seq) FROM messages n WHERE n.room=r.id AND n.seq>u.last_read AND n.sender<>u.person AND n.deleted=0 AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.msg=n.id AND h.person=u.person)) AS first_unread_seq,
+        (SELECT COUNT(*) FROM message_mentions mm JOIN messages n ON n.id=mm.msg WHERE mm.person=u.person AND n.room=r.id AND mm.seen=0 AND n.deleted=0 AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.msg=n.id AND h.person=u.person)) AS mentions_unseen
       FROM members u JOIN rooms r ON r.id=u.room
       LEFT JOIN messages m ON m.seq=(SELECT MAX(n.seq) FROM messages n WHERE n.room=r.id AND NOT EXISTS(SELECT 1 FROM hidden_messages h WHERE h.msg=n.id AND h.person=u.person))
       LEFT JOIN files f ON f.id=m.file_id WHERE u.person=? AND u.hidden=0 ORDER BY u.pinned DESC,COALESCE(m.created,r.created) DESC,r.id`,id);

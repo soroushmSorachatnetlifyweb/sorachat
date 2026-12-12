@@ -12,6 +12,7 @@ import { cookie,identity,login,throttle,addAccount,resetAccount,newPassword,chan
 import { searchWorkspace, membership,createRoom,updateRoom,follow,messages,sendMessage,actMessage,delivered,markRead,getFile,attachmentLimit } from './messaging.mjs';
 import { storyReply, snapshot,updateProfile,story,storyAction,collection,startCall,callAction,callView } from './workspace.mjs';
 import { initializePush,pushEndpoint,pushRoom,pushSecurity,testPush } from './push.mjs';
+import {listMentions,seeMention} from './mentions.mjs';
 
 const publicDir=path.join(root,'frontend/dist');
 const sockets=new Set();
@@ -129,6 +130,7 @@ async function handler(req,res) {
     }
     if(method==='GET'||method==='HEAD'){
       if(p==='/api/bootstrap')return result(res,await snapshot(id,pushKey,token));
+      if(p==='/api/mentions')return result(res,await listMentions(id,url.searchParams.get('room'),token));
       if(p==='/api/messages')return result(res,await messages(id,url.searchParams.get('room'),Object.fromEntries(url.searchParams),token));
       if(p==='/api/search')return result(res,await searchWorkspace(id,url.searchParams.get('q'),url.searchParams.get('kind')||'all',url.searchParams.get('before'),token));
       if(p==='/api/starred')return result(res,await messages(id,null,{...Object.fromEntries(url.searchParams),starred:true},token));
@@ -174,6 +176,7 @@ async function handler(req,res) {
       }); return result(res);
     }
     if(p==='/api/delivered')return result(res,await delivered(id,b.rooms));
+    if(p==='/api/mentions/seen')return result(res,await seeMention(id,b.room,b.message,token));
     if(p==='/api/read')return result(res,await markRead(id,b.room,b.through));
     if(p==='/api/typing'){
       await write(async db=>{await membership(db,b.room,id);await notify(db,(await audience(db,b.room)).filter(v=>v!==id),{type:'typing',room:b.room,user:id});});

@@ -38,6 +38,14 @@ test('worker displays a localized message and opens only a validated room on its
     assert.equal(notices.at(-1).title,'CEO');
     assert.equal(notices.at(-1).body,expected);
   }
+  await fire('push',{data:{json:()=>({type:'mention',room,message:another,senderName:'Fatemeh',roomTitle:'Test Group',preview:'@bob.qa message',kind:'text'})}});
+  assert.equal(notices.at(-1).title,'Fatemeh');
+  assert.equal(notices.at(-1).body,'شما را منشن کرد — Test Group\n@bob.qa message');
+  assert.equal(notices.at(-1).data.mention,another);
+  await fire('notificationclick',{notification:{data:notices.at(-1).data,close(){}}});
+  assert.equal(urls.at(-1),'/?room='+room+'&mention='+another);
+  await fire('push',{data:{json:()=>({type:'mention',room,message:'../../secret',senderName:'Other',roomTitle:'Test Group',kind:'text'})}});
+  assert.equal(notices.at(-1).data.mention,'');
   await fire('push',{data:{json:()=>({type:'message',room,title:'bad\nname',preview:'hello\nthere',kind:'text'})}});
   assert.equal(notices.at(-1).title,'bad name');
   assert.equal(notices.at(-1).body,'hello there');

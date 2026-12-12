@@ -46,7 +46,7 @@ async function send(row,event) {
   if([404,410].includes(response.status))await write(db=>db.run('DELETE FROM subscriptions WHERE endpoint=? AND session_token=?',endpoint,row.session_token));
   return response.ok;
 }
-const selection='SELECT p.endpoint,p.session_token,k.p256dh,k.auth FROM subscriptions p LEFT JOIN push_keys k ON k.endpoint=p.endpoint ';
+const selection='SELECT p.endpoint,p.person AS recipient,p.session_token,k.p256dh,k.auth FROM subscriptions p LEFT JOIN push_keys k ON k.endpoint=p.endpoint ';
 // Only subscribers who are current room members receive these encrypted previews.
 // A message's MIME is classified on the server: never send base64 attachments to push.
 async function messagePreview(room,messageId,sender){
@@ -61,7 +61,7 @@ async function messagePreview(room,messageId,sender){
     row.mime?.startsWith('audio/')?'audio':row.mime?'document':'text';
   const preview=String(row.message_body||'').replace(/[\u0000-\u001f\u007f]+/g,' ').trim().slice(0,180);
   const title=String(row.sender_name||'SoraChat').slice(0,80)+(row.room_kind==='group'?' · '+String(row.room_title||'Group').slice(0,60):'');
-  return {title,kind,preview,
+  return {title,kind,preview,senderName:String(row.sender_name||'SoraChat').slice(0,80),roomTitle:String(row.room_title||'').slice(0,80),
     ...(row.avatar_version?{senderAvatar:sender}:{}),
     ...(kind==='photo'&&row.file_id?{photoId:row.file_id}:{})};
 }
@@ -79,11 +79,17 @@ export async function pushSecurity(person,newToken){
 }
 export async function pushRoom(room,except,type='message',messageId='') {
   if(!publicKey)return;
-  const subscribers=await read(db=>db.all(selection+'JOIN members m ON m.person=p.person JOIN sessions s ON s.token=p.session_token WHERE m.room=? AND m.person<>? AND m.muted=0 AND s.expires>?',room,except,Date.now()));
-  if(!subscribers.length)return;
+  const recipients=type==='message'&&messageId
+    ?await read(db=>db.all(selection+`JOIN members m ON m.person=p.person JOIN sessions s ON s.token=p.session_token
+      WHERE m.room=? AND m.person<>? AND s.expires>? AND (m.muted=0 OR EXISTS(
+      SELECT 1 FROM message_mentions mm WHERE mm.msg=? AND mm.person=m.person))`,room,except,Date.now(),messageId))
+    :await read(db=>db.all(selection+'JOIN members m ON m.person=p.person JOIN sessions s ON s.token=p.session_token WHERE m.room=? AND m.person<>? AND m.muted=0 AND s.expires>?',room,except,Date.now()));
+  if(!recipients.length)return;
   const preview=type==='message'?await messagePreview(room,messageId,except):null;
-  const event={type,room,...(preview?{message:messageId,...preview}:{})};
-  const results=await Promise.allSettled(subscribers.map(row=>send(row,event)));
+  const mentioned=type==='message'&&messageId?new Set((await read(db=>db.all('SELECT person FROM message_mentions WHERE msg=?',messageId))).map(x=>x.person)):new Set();
+  const results=await Promise.allSettled(recipients.map(row=>send(row,{
+    type:mentioned.has(row.recipient)?'mention':type,room,...(preview?{message:messageId,...preview}:{})
+  })));
   const failures=results.filter(r=>r.status==='rejected'||!r.value).length;
   if(failures)console.warn('Unaccepted push deliveries:',failures);
 }
