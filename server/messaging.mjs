@@ -119,7 +119,7 @@ export function binaryFile(value, limit=attachmentLimit) {
     else if(header.startsWith('GIF87a')||header.startsWith('GIF89a')) mime='image/gif';
     else if(header.startsWith('RIFF')&&header.endsWith('WEBP')) mime='image/webp';
     else problem(400,'fileType');
-  } else if(!['audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','video/mp4','video/webm','application/pdf','text/plain'].includes(mime)) mime='application/octet-stream';
+  } else if(!['audio/webm','audio/ogg','audio/mp4','audio/mpeg','audio/wav','video/mp4','video/webm','video/quicktime','application/pdf','text/plain'].includes(mime)) mime='application/octet-stream';
   return {name,mime,encoded,size:bytes.length};
 }
 export function picture(value) {

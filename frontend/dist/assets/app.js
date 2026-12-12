@@ -46,7 +46,7 @@ const presence_1 = __require(21);
 const calls_1 = __require(22);
 const sidebar_1 = __require(24);
 const thread_1 = __require(27);
-const dialogs_1 = __require(32);
+const dialogs_1 = __require(35);
 
 function Login({ success }) {
     const [user, setUser] = (0, react_1.useState)(''), [password, setPassword] = (0, react_1.useState)(''), [show, setShow] = (0, react_1.useState)(false), [busy, setBusy] = (0, react_1.useState)(false), [error, setError] = (0, react_1.useState)('');
@@ -75839,6 +75839,18 @@ New chat|گفتگوی جدید|دردشة جديدة
 New call|تماس جدید|مكالمة جديدة
 New broadcast|پیام همگانی|رسالة جماعية
 Take a photo|گرفتن عکس|التقاط صورة
+Tap photo, hold video|برای عکس بزنید؛ برای ویدئو نگه دارید|اضغط لالتقاط صورة أو اضغط مطولًا لتسجيل فيديو
+Recording video note|در حال ضبط پیام ویدئویی|جارٍ تسجيل رسالة فيديو
+Video note|پیام ویدئویی|رسالة فيديو
+Camera preview|پیش‌نمایش دوربین|معاينة الكاميرا
+Camera access…|در حال دریافت دسترسی دوربین…|جارٍ الوصول إلى الكاميرا…
+Camera or microphone permission denied|دسترسی دوربین یا میکروفون داده نشد|تم رفض إذن الكاميرا أو الميكروفون
+Video recording failed|ضبط ویدئو ناموفق بود|فشل تسجيل الفيديو
+Video exceeds upload limit|حجم ویدئو از حد مجاز ارسال بیشتر است|حجم الفيديو يتجاوز حد الرفع
+Slide left to cancel|برای لغو به چپ بکشید|اسحب لليسار للإلغاء
+Slide up to lock recording|برای قفل ضبط به بالا بکشید|اسحب للأعلى لقفل التسجيل
+Send video|ارسال ویدئو|إرسال الفيديو
+Preparing video…|در حال آماده‌سازی ویدئو…|جارٍ تجهيز الفيديو…
 New group|گروه جدید|مجموعة جديدة
 New channel|کانال جدید|قناة جديدة
 New community|انجمن جدید|مجتمع جديد
@@ -77028,9 +77040,11 @@ const api_1 = __require(19);
 const lang_1 = __require(17);
 const common_1 = __require(20);
 const composer_1 = __require(28);
-const voice_1 = __require(29);
-const voiceQueue_1 = __require(30);
-const PhotoViewer_1 = __require(31);
+const VideoNoteCapture_1 = __require(29);
+const swipeReply_cjs_1 = __require(31);
+const voice_1 = __require(32);
+const voiceQueue_1 = __require(33);
+const PhotoViewer_1 = __require(34);
 const presence_1 = __require(21);
 exports.reactionSet = ['👍', '❤️', '😂', '😮', '😢', '🙏', '🎉', '🔥', '👏', '💚'];
 const messageLabel = (m) => m.deleted ? (0, lang_1.t)('This message was deleted') : m.body || (m.file ? (0, lang_1.t)(m.file.type.startsWith('image/') ? 'Photo' : m.file.type.startsWith('audio/') ? 'Voice message' : m.file.type.startsWith('video/') ? 'Video' : 'Document') : '');
@@ -77042,31 +77056,107 @@ function MediaFile({ file, messageId, onPhotoOpen }) {
     if (file.type.startsWith('image/'))
         return (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "media-image", "aria-label": (0, lang_1.t)('Open photo'), title: (0, lang_1.t)('Open photo'), onClick: () => onPhotoOpen ? onPhotoOpen(file.id) : setStandalone(true), children: (0, jsx_runtime_1.jsx)("img", { src: url, alt: file.name, loading: "lazy" }) }), standalone && (0, jsx_runtime_1.jsx)(PhotoViewer_1.PhotoViewer, { photos: [{ id: file.id, file }], initialId: file.id, close: () => setStandalone(false) })] });
     if (file.type.startsWith('video/'))
-        return (0, jsx_runtime_1.jsx)("video", { className: "media-video", controls: true, playsInline: true, preload: "metadata", src: url });
+        return (0, jsx_runtime_1.jsx)("video", { className: /^video-note-/i.test(file.name) ? 'media-video sora-video-note-message' : 'media-video', controls: true, playsInline: true, preload: "metadata", src: url });
     if (file.type.startsWith('audio/'))
         return /^voice-/i.test(file.name) ? (0, jsx_runtime_1.jsx)(voice_1.VoicePlayer, { file: file, messageId: messageId }) : (0, jsx_runtime_1.jsx)("audio", { className: "media-audio", controls: true, preload: "metadata", src: url });
     return (0, jsx_runtime_1.jsxs)("a", { className: "doc-file", href: url, download: file.name, children: [(0, jsx_runtime_1.jsx)(lucide_react_1.FileText, { size: 28 }), (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: file.name }), (0, jsx_runtime_1.jsxs)("small", { children: [(0, lang_1.count)(Math.ceil(file.size / 1024)), " KB"] })] }), (0, jsx_runtime_1.jsx)(lucide_react_1.ArrowDownToLine, { size: 17 })] });
 }
-function Bubble({ m, group, open, onPhotoOpen, delivery }) {
-    const { data } = (0, common_1.useApp)(), mine = m.sender === data.me.id, timer = (0, react_1.useRef)(undefined), point = (0, react_1.useRef)([0, 0]), longPressed = (0, react_1.useRef)(false), [pressing, setPressing] = (0, react_1.useState)(false);
+function Bubble({ m, group, open, onPhotoOpen, onSwipeReply, canReply, delivery }) {
+    const { data } = (0, common_1.useApp)(), mine = m.sender === data.me.id, timer = (0, react_1.useRef)(undefined), longPressed = (0, react_1.useRef)(false), [pressing, setPressing] = (0, react_1.useState)(false);
+    const [swipeX, setSwipeX] = (0, react_1.useState)(0), [isSwiping, setIsSwiping] = (0, react_1.useState)(false);
+    const swipe = (0, react_1.useRef)(null);
+    const suppressClick = (0, react_1.useRef)(false);
+    const swipeAllowed = canReply && !m.system && !m.deleted && !delivery;
     (0, react_1.useEffect)(() => () => clearTimeout(timer.current), []);
+    function stopSwipe() { swipe.current = null; setIsSwiping(false); setSwipeX(0); setPressing(false); clearTimeout(timer.current); }
+    function pointerDown(e) {
+        if (e.pointerType !== 'touch' && e.pointerType !== 'pen')
+            return;
+        if (!e.isPrimary) {
+            stopSwipe();
+            return;
+        }
+        // Do not steal media controls, links, reactions or the options button.
+        if (e.target.closest('a,video,audio,input,textarea,select,button:not(.media-image)'))
+            return;
+        suppressClick.current = false;
+        longPressed.current = false;
+        swipe.current = { id: e.pointerId, x: e.clientX, y: e.clientY, axis: 'pending', dx: 0, dy: 0 };
+        setPressing(true);
+        clearTimeout(timer.current);
+        timer.current = setTimeout(() => {
+            if (swipe.current?.id !== e.pointerId || swipe.current.axis !== 'pending')
+                return;
+            swipe.current = null;
+            longPressed.current = true;
+            navigator.vibrate?.(8);
+            open();
+            setPressing(false);
+        }, 460);
+    }
+    function pointerMove(e) {
+        const g = swipe.current;
+        if (!g || g.id !== e.pointerId)
+            return;
+        g.dx = e.clientX - g.x;
+        g.dy = e.clientY - g.y;
+        if (Math.hypot(g.dx, g.dy) > 9) {
+            clearTimeout(timer.current);
+            setPressing(false);
+        }
+        if (g.axis === 'pending')
+            g.axis = (0, swipeReply_cjs_1.replySwipeAxis)(g.dx, g.dy);
+        if (g.axis === 'vertical' || g.axis === 'rejected') {
+            stopSwipe();
+            return;
+        }
+        if (g.axis !== 'horizontal' || !swipeAllowed)
+            return;
+        if (!isSwiping) {
+            setIsSwiping(true);
+            try {
+                e.currentTarget.setPointerCapture(e.pointerId);
+            }
+            catch { }
+        }
+        setSwipeX((0, swipeReply_cjs_1.replySwipeOffset)(g.dx));
+    }
+    function pointerUp(e) {
+        const g = swipe.current;
+        if (!g || g.id !== e.pointerId) {
+            setPressing(false);
+            clearTimeout(timer.current);
+            return;
+        }
+        const ready = swipeAllowed && g.axis === 'horizontal' && (0, swipeReply_cjs_1.replySwipeReady)(g.dx, g.dy);
+        if (g.axis === 'horizontal') {
+            suppressClick.current = true;
+            longPressed.current = true;
+        }
+        stopSwipe();
+        if (ready) {
+            navigator.vibrate?.(12);
+            onSwipeReply();
+        }
+    }
+    function pointerCancel() { stopSwipe(); }
     const recipients = data.rooms.find(r => r.id === m.room)?.members.filter(id => id !== m.sender) || [];
     const readAll = recipients.every(id => m.readBy.includes(id)), deliveredAll = recipients.every(id => m.deliveredTo.includes(id));
     const name = (id) => data.people.find(p => p.id === id)?.name || '';
     if (m.system)
         return (0, jsx_runtime_1.jsx)("div", { className: "system-line", children: (0, jsx_runtime_1.jsx)("span", { children: (0, presence_1.memberJoinText)(name(m.sender), data.rooms.find(r => r.id === m.room)?.title || (0, lang_1.t)('the group')) }) });
-    return (0, jsx_runtime_1.jsx)("div", { className: 'msg-line ' + (mine ? 'mine' : 'theirs'), children: (0, jsx_runtime_1.jsxs)("article", { className: 'bubble ' + (m.file ? 'has-file ' : '') + (pressing ? 'pressing' : ''), "data-message-id": m.id, tabIndex: 0, onContextMenu: e => { e.preventDefault(); open(); }, onDragStart: e => e.preventDefault(), onPointerDown: e => { if (e.pointerType !== 'touch' && e.pointerType !== 'pen')
-                return; point.current = [e.clientX, e.clientY]; longPressed.current = false; setPressing(true); timer.current = setTimeout(() => { longPressed.current = true; if (navigator.vibrate)
-                navigator.vibrate(8); open(); setPressing(false); }, 460); }, onPointerMove: e => { if (Math.hypot(e.clientX - point.current[0], e.clientY - point.current[1]) > 9) {
-                clearTimeout(timer.current);
-                setPressing(false);
-            } }, onPointerUp: () => { clearTimeout(timer.current); setPressing(false); }, onPointerCancel: () => { clearTimeout(timer.current); setPressing(false); }, onKeyDown: e => { if (e.key === 'ContextMenu' || e.shiftKey && e.key === 'F10') {
-                e.preventDefault();
-                open();
-            } }, children: [group && !mine && (0, jsx_runtime_1.jsx)("b", { className: "sender-name", children: name(m.sender) }), m.forwarded && !m.deleted && (0, jsx_runtime_1.jsxs)("small", { className: "forwarded", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Forward, { size: 13 }), (0, lang_1.t)('Forwarded')] }), m.quote && !m.deleted && (0, jsx_runtime_1.jsxs)("blockquote", { children: [(0, jsx_runtime_1.jsx)("b", { children: name(m.quote.sender) }), (0, jsx_runtime_1.jsx)("span", { dir: "auto", children: m.quote.deleted ? (0, lang_1.t)('This message was deleted') : m.quote.body || (0, lang_1.t)('Document') })] }), m.file && (0, jsx_runtime_1.jsx)(MediaFile, { file: m.file, messageId: m.id, onPhotoOpen: id => { if (longPressed.current) {
-                        longPressed.current = false;
-                        return;
-                    } onPhotoOpen(id); } }), m.deleted ? (0, jsx_runtime_1.jsxs)("i", { className: "deleted", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Ban, { size: 15 }), (0, lang_1.t)('This message was deleted')] }) : m.body && (0, jsx_runtime_1.jsx)("span", { className: "bubble-body", dir: "auto", children: (0, jsx_runtime_1.jsx)(LinkedText, { text: m.body }) }), (0, jsx_runtime_1.jsxs)("span", { className: "msg-meta", children: [m.starred && (0, jsx_runtime_1.jsx)(lucide_react_1.Star, { size: 11, fill: "currentColor" }), m.edited && !m.deleted && (0, lang_1.t)('Edited') + ' ', (0, lang_1.clock)(m.created), mine && (delivery === 'sending' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Clock3, { size: 14 }) : delivery === 'failed' ? (0, jsx_runtime_1.jsx)(lucide_react_1.AlertCircle, { size: 14 }) : delivery === 'sent' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 14 }) : deliveredAll || readAll ? (0, jsx_runtime_1.jsx)(lucide_react_1.CheckCheck, { className: readAll ? 'read' : '', size: 16 }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 14 }))] }), m.reactions.length > 0 && (0, jsx_runtime_1.jsxs)("button", { className: "reactions", onClick: open, "aria-label": (0, lang_1.t)('Reactions'), children: [[...new Set(m.reactions.map(x => x.emoji))].join(' '), m.reactions.length > 1 && ' ' + (0, lang_1.count)(m.reactions.length)] }), !m.deleted && (0, jsx_runtime_1.jsx)("button", { className: "bubble-more", "aria-label": (0, lang_1.t)('Options'), onClick: open, children: (0, jsx_runtime_1.jsx)(lucide_react_1.Ellipsis, { size: 15 }) })] }) });
+    return (0, jsx_runtime_1.jsx)("div", { className: 'msg-line ' + (mine ? 'mine' : 'theirs'), children: (0, jsx_runtime_1.jsxs)("div", { className: "sora-swipe-shell", children: [swipeAllowed && (0, jsx_runtime_1.jsx)("span", { className: 'sora-swipe-reply-indicator' + ((0, swipeReply_cjs_1.replySwipeReady)(swipeX, 0) ? ' is-ready' : ''), style: { opacity: isSwiping ? Math.min(1, swipeX / 45) : 0 }, "aria-hidden": "true", children: (0, jsx_runtime_1.jsx)(lucide_react_1.Reply, { size: 19, strokeWidth: 2.2 }) }), (0, jsx_runtime_1.jsxs)("article", { className: 'bubble ' + (m.file ? 'has-file ' : '') + (pressing ? 'pressing ' : '') + (isSwiping ? 'sora-swiping' : 'sora-swipe-settle'), style: { transform: swipeX ? `translate3d(${swipeX}px,0,0)` : undefined }, "data-message-id": m.id, tabIndex: 0, onContextMenu: e => { e.preventDefault(); if (!isSwiping)
+                        open(); }, onDragStart: e => e.preventDefault(), onPointerDown: pointerDown, onPointerMove: pointerMove, onPointerUp: pointerUp, onPointerCancel: pointerCancel, onClickCapture: e => { if (suppressClick.current) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        suppressClick.current = false;
+                    } }, onKeyDown: e => { if (e.key === 'ContextMenu' || e.shiftKey && e.key === 'F10') {
+                        e.preventDefault();
+                        open();
+                    } }, children: [group && !mine && (0, jsx_runtime_1.jsx)("b", { className: "sender-name", children: name(m.sender) }), m.forwarded && !m.deleted && (0, jsx_runtime_1.jsxs)("small", { className: "forwarded", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Forward, { size: 13 }), (0, lang_1.t)('Forwarded')] }), m.quote && !m.deleted && (0, jsx_runtime_1.jsxs)("blockquote", { children: [(0, jsx_runtime_1.jsx)("b", { children: name(m.quote.sender) }), (0, jsx_runtime_1.jsx)("span", { dir: "auto", children: m.quote.deleted ? (0, lang_1.t)('This message was deleted') : m.quote.body || (0, lang_1.t)('Document') })] }), m.file && (0, jsx_runtime_1.jsx)(MediaFile, { file: m.file, messageId: m.id, onPhotoOpen: id => { if (longPressed.current) {
+                                longPressed.current = false;
+                                return;
+                            } onPhotoOpen(id); } }), m.deleted ? (0, jsx_runtime_1.jsxs)("i", { className: "deleted", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Ban, { size: 15 }), (0, lang_1.t)('This message was deleted')] }) : m.body && (0, jsx_runtime_1.jsx)("span", { className: "bubble-body", dir: "auto", children: (0, jsx_runtime_1.jsx)(LinkedText, { text: m.body }) }), (0, jsx_runtime_1.jsxs)("span", { className: "msg-meta", children: [m.starred && (0, jsx_runtime_1.jsx)(lucide_react_1.Star, { size: 11, fill: "currentColor" }), m.edited && !m.deleted && (0, lang_1.t)('Edited') + ' ', (0, lang_1.clock)(m.created), mine && (delivery === 'sending' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Clock3, { size: 14 }) : delivery === 'failed' ? (0, jsx_runtime_1.jsx)(lucide_react_1.AlertCircle, { size: 14 }) : delivery === 'sent' ? (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 14 }) : deliveredAll || readAll ? (0, jsx_runtime_1.jsx)(lucide_react_1.CheckCheck, { className: readAll ? 'read' : '', size: 16 }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Check, { size: 14 }))] }), m.reactions.length > 0 && (0, jsx_runtime_1.jsxs)("button", { className: "reactions", onClick: open, "aria-label": (0, lang_1.t)('Reactions'), children: [[...new Set(m.reactions.map(x => x.emoji))].join(' '), m.reactions.length > 1 && ' ' + (0, lang_1.count)(m.reactions.length)] }), !m.deleted && (0, jsx_runtime_1.jsx)("button", { className: "bubble-more", "aria-label": (0, lang_1.t)('Options'), onClick: open, children: (0, jsx_runtime_1.jsx)(lucide_react_1.Ellipsis, { size: 15 }) })] })] }) });
 }
 function Thread({ room, back, quoted }) {
     const { data, revision, refresh, run, dialog, say, connected, startCall } = (0, common_1.useApp)(), [items, setItems] = (0, react_1.useState)([]), [more, setMore] = (0, react_1.useState)(false), [busy, setBusy] = (0, react_1.useState)(false);
@@ -77599,7 +77689,8 @@ function Thread({ room, back, quoted }) {
     return (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("header", { className: "thread-head", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.ChevronLeft, label: "Back", className: "mobile-back", action: back }), (0, jsx_runtime_1.jsxs)("div", { className: "peer-info", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "peer-avatar-button", "aria-label": (0, lang_1.t)('Profile photo'), onClick: () => { if (peer?.avatar)
                                     dialog({ kind: 'avatar', id: peer.id, mode: peer.name, room: room.id });
                                 else
-                                    dialog({ kind: 'info', id: room.id }); }, children: (0, jsx_runtime_1.jsx)(common_1.RoomAvatar, { room: room, small: true }) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "peer-name-button", onClick: () => dialog({ kind: 'info', id: room.id }), children: (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: (0, common_1.roomName)(data, room) }), (0, jsx_runtime_1.jsx)("small", { children: typing ? (0, lang_1.t)('Typing…') : room.kind === 'group' ? (0, lang_1.count)(room.members.length) + ' ' + (0, lang_1.t)('Members') : room.kind === 'channel' ? (0, lang_1.t)('Channels') : room.kind === 'saved' ? (0, lang_1.t)('Message yourself') : (0, presence_1.presenceText)(peer, presenceNow) })] }) })] }), (0, jsx_runtime_1.jsxs)("div", { className: "thread-tools", children: [(room.kind === 'direct' || room.kind === 'group') && (0, jsx_runtime_1.jsxs)("span", { className: "call-pair", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Video, label: "Video call", disabled: !connected, action: () => startCall(room.id, true) }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Phone, label: "Voice call", disabled: !connected, action: () => startCall(room.id, false) })] }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Search, label: "Search messages", className: "desktop-only", action: () => { setSearch(!search); setNeedle(''); } }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Ellipsis, label: "More", className: "thread-dots", action: () => dialog({ kind: 'room-menu', id: room.id }) })] })] }), search && (0, jsx_runtime_1.jsxs)("div", { className: "thread-search", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Search, { size: 16 }), (0, jsx_runtime_1.jsx)("input", { autoFocus: true, "aria-label": (0, lang_1.t)('Search messages'), placeholder: (0, lang_1.t)('Search messages'), value: needle, onChange: e => { oldest.current = 0; setNeedle(e.target.value); } }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.X, label: "Close", action: () => { setSearch(false); setNeedle(''); } })] }), (0, jsx_runtime_1.jsxs)("div", { className: "timeline-area", children: [(0, jsx_runtime_1.jsx)("div", { className: "timeline", ref: list, onScroll: onTimelineScroll, onWheel: () => { smoothJump.current = false; }, onTouchStart: () => { smoothJump.current = false; }, onPointerDown: () => { smoothJump.current = false; }, children: (0, jsx_runtime_1.jsxs)("div", { className: "timeline-flow", ref: flow, children: [more && (0, jsx_runtime_1.jsx)("button", { className: "older", disabled: busy, onClick: () => run(older), children: (0, lang_1.t)('Load earlier messages') }), !items.length && (0, jsx_runtime_1.jsx)("div", { className: "timeline-empty", children: (0, jsx_runtime_1.jsx)("span", { children: (0, lang_1.t)(needle ? 'No results' : 'Send the first message.') }) }), displayItems.map(m => { const date = (0, lang_1.day)(m.created), show = prev !== date; prev = date; const outgoing = outbox.find(p => p.message.id === m.id); return (0, jsx_runtime_1.jsxs)(react_1.default.Fragment, { children: [show && (0, jsx_runtime_1.jsx)("div", { className: "date-pill", children: date }), (0, jsx_runtime_1.jsx)(Bubble, { m: m, group: room.kind === 'group', delivery: outgoing?.status, onPhotoOpen: setOpenedPhoto, open: () => { if (!outgoing && !m.deleted && !m.system)
+                                    dialog({ kind: 'info', id: room.id }); }, children: (0, jsx_runtime_1.jsx)(common_1.RoomAvatar, { room: room, small: true }) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: "peer-name-button", onClick: () => dialog({ kind: 'info', id: room.id }), children: (0, jsx_runtime_1.jsxs)("span", { children: [(0, jsx_runtime_1.jsx)("b", { children: (0, common_1.roomName)(data, room) }), (0, jsx_runtime_1.jsx)("small", { children: typing ? (0, lang_1.t)('Typing…') : room.kind === 'group' ? (0, lang_1.count)(room.members.length) + ' ' + (0, lang_1.t)('Members') : room.kind === 'channel' ? (0, lang_1.t)('Channels') : room.kind === 'saved' ? (0, lang_1.t)('Message yourself') : (0, presence_1.presenceText)(peer, presenceNow) })] }) })] }), (0, jsx_runtime_1.jsxs)("div", { className: "thread-tools", children: [(room.kind === 'direct' || room.kind === 'group') && (0, jsx_runtime_1.jsxs)("span", { className: "call-pair", children: [(0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Video, label: "Video call", disabled: !connected, action: () => startCall(room.id, true) }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Phone, label: "Voice call", disabled: !connected, action: () => startCall(room.id, false) })] }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Search, label: "Search messages", className: "desktop-only", action: () => { setSearch(!search); setNeedle(''); } }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Ellipsis, label: "More", className: "thread-dots", action: () => dialog({ kind: 'room-menu', id: room.id }) })] })] }), search && (0, jsx_runtime_1.jsxs)("div", { className: "thread-search", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Search, { size: 16 }), (0, jsx_runtime_1.jsx)("input", { autoFocus: true, "aria-label": (0, lang_1.t)('Search messages'), placeholder: (0, lang_1.t)('Search messages'), value: needle, onChange: e => { oldest.current = 0; setNeedle(e.target.value); } }), (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.X, label: "Close", action: () => { setSearch(false); setNeedle(''); } })] }), (0, jsx_runtime_1.jsxs)("div", { className: "timeline-area", children: [(0, jsx_runtime_1.jsx)("div", { className: "timeline", ref: list, onScroll: onTimelineScroll, onWheel: () => { smoothJump.current = false; }, onTouchStart: () => { smoothJump.current = false; }, onPointerDown: () => { smoothJump.current = false; }, children: (0, jsx_runtime_1.jsxs)("div", { className: "timeline-flow", ref: flow, children: [more && (0, jsx_runtime_1.jsx)("button", { className: "older", disabled: busy, onClick: () => run(older), children: (0, lang_1.t)('Load earlier messages') }), !items.length && (0, jsx_runtime_1.jsx)("div", { className: "timeline-empty", children: (0, jsx_runtime_1.jsx)("span", { children: (0, lang_1.t)(needle ? 'No results' : 'Send the first message.') }) }), displayItems.map(m => { const date = (0, lang_1.day)(m.created), show = prev !== date; prev = date; const outgoing = outbox.find(p => p.message.id === m.id); return (0, jsx_runtime_1.jsxs)(react_1.default.Fragment, { children: [show && (0, jsx_runtime_1.jsx)("div", { className: "date-pill", children: date }), (0, jsx_runtime_1.jsx)(Bubble, { m: m, group: room.kind === 'group', delivery: outgoing?.status, onPhotoOpen: setOpenedPhoto, canReply: writable && !outgoing, onSwipeReply: () => { if (!writable || outgoing || m.deleted || m.system)
+                                                return; setQuote(m); setPop(''); input.current?.focus({ preventScroll: true }); }, open: () => { if (!outgoing && !m.deleted && !m.system)
                                                 dialog({ kind: 'message', message: m }); } }), outgoing && (0, jsx_runtime_1.jsx)("div", { className: 'outgoing-state ' + outgoing.status, role: "status", children: outgoing.status === 'sending' ? (0, lang_1.t)('Sending…') : outgoing.status === 'sent' ? (0, lang_1.t)('Sent') : (0, jsx_runtime_1.jsx)("button", { type: "button", onClick: () => { setOutbox(prev => prev.filter(p => p.client !== outgoing.client)); run(() => send(outgoing.file, outgoing.name, outgoing)); }, children: (0, lang_1.t)('Retry') }) })] }, m.id); }), (0, jsx_runtime_1.jsx)("div", { ref: bottom })] }) }), showJump && (0, jsx_runtime_1.jsx)("button", { type: "button", className: "scroll-to-latest", onClick: jumpToLatest, title: (0, lang_1.t)('Jump to latest message'), "aria-label": (0, lang_1.t)('Jump to latest message'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.ArrowDown, { size: 22, strokeWidth: 2 }) })] }), openedPhoto && (0, jsx_runtime_1.jsx)(PhotoViewer_1.PhotoViewer, { photos: visiblePhotos, initialId: openedPhoto, close: () => setOpenedPhoto(null), onReply: message => { setOpenedPhoto(null); setQuote(message); requestAnimationFrame(() => input.current?.focus({ preventScroll: true })); }, onGoToMessage: id => {
                     setOpenedPhoto(null);
                     requestAnimationFrame(() => {
@@ -77619,7 +77710,7 @@ function Thread({ room, back, quoted }) {
                                                     e.preventDefault();
                                                     if (!busy)
                                                         run(() => send());
-                                                } } })] }), !draft && (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Camera, label: "Camera", className: "mobile-camera", action: () => selectFile('image/*', true) })] }), recording && (0, jsx_runtime_1.jsxs)("div", { className: "voice-recording-panel", role: "status", "aria-live": "off", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "voice-discard", onClick: () => finish(true), "aria-label": (0, lang_1.t)('Delete recording'), title: (0, lang_1.t)('Delete recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { size: 20 }) }), (0, jsx_runtime_1.jsxs)("span", { className: "voice-recording-time", children: [(0, jsx_runtime_1.jsx)("i", { className: voicePaused ? 'voice-dot paused' : 'voice-dot' }), String(Math.floor(seconds / 60)).padStart(2, '0'), ":", String(seconds % 60).padStart(2, '0')] }), voicePhase === 'requesting' ? (0, jsx_runtime_1.jsx)("span", { className: "voice-waiting", children: (0, lang_1.t)('Microphone access…') }) : (0, jsx_runtime_1.jsx)(voice_1.LiveVoiceWaveform, { stream: voiceStream, paused: voicePaused }), !voiceLocked ? (0, jsx_runtime_1.jsxs)("span", { className: "voice-slide-cancel", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.ChevronLeft, { size: 17 }), (0, lang_1.t)('Slide to cancel')] }) : (0, jsx_runtime_1.jsx)("button", { type: "button", className: "voice-pause", onClick: toggleVoicePause, "aria-label": (0, lang_1.t)(voicePaused ? 'Resume recording' : 'Pause recording'), title: (0, lang_1.t)(voicePaused ? 'Resume recording' : 'Pause recording'), children: voicePaused ? (0, jsx_runtime_1.jsx)(lucide_react_1.Play, { size: 19, fill: "currentColor" }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Pause, { size: 19, fill: "currentColor" }) })] }), !recording && draft.trim() && (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Send, label: "Send", className: "send has-draft", disabled: busy, action: () => run(() => send()) }), recording && voiceLocked && (0, jsx_runtime_1.jsx)("button", { type: "button", className: "icon send voice-submit", onClick: () => finish(false), "aria-label": (0, lang_1.t)('Finish recording'), title: (0, lang_1.t)('Finish recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { size: 20 }) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: 'icon send voice-mic' + (recording ? ' is-live' : '') + (voiceLocked ? ' is-hidden' : ''), disabled: busy && !recording || !!draft.trim(), onPointerDown: onVoicePointerDown, onPointerMove: onVoicePointerMove, onPointerUp: onVoicePointerUp, onPointerCancel: onVoicePointerCancel, onContextMenu: e => e.preventDefault(), onClick: event => { if (event.detail !== 0)
+                                                } } })] }), !draft && (0, jsx_runtime_1.jsx)(VideoNoteCapture_1.VideoNoteCapture, { disabled: busy, uploadLimit: data.config.uploadBytes, onPhoto: () => selectFile('image/*', true), onFallbackVideo: () => selectFile('video/*', true), onSend: (blob, name) => run(() => send(blob, name)), onError: say })] }), recording && (0, jsx_runtime_1.jsxs)("div", { className: "voice-recording-panel", role: "status", "aria-live": "off", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "voice-discard", onClick: () => finish(true), "aria-label": (0, lang_1.t)('Delete recording'), title: (0, lang_1.t)('Delete recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { size: 20 }) }), (0, jsx_runtime_1.jsxs)("span", { className: "voice-recording-time", children: [(0, jsx_runtime_1.jsx)("i", { className: voicePaused ? 'voice-dot paused' : 'voice-dot' }), String(Math.floor(seconds / 60)).padStart(2, '0'), ":", String(seconds % 60).padStart(2, '0')] }), voicePhase === 'requesting' ? (0, jsx_runtime_1.jsx)("span", { className: "voice-waiting", children: (0, lang_1.t)('Microphone access…') }) : (0, jsx_runtime_1.jsx)(voice_1.LiveVoiceWaveform, { stream: voiceStream, paused: voicePaused }), !voiceLocked ? (0, jsx_runtime_1.jsxs)("span", { className: "voice-slide-cancel", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.ChevronLeft, { size: 17 }), (0, lang_1.t)('Slide to cancel')] }) : (0, jsx_runtime_1.jsx)("button", { type: "button", className: "voice-pause", onClick: toggleVoicePause, "aria-label": (0, lang_1.t)(voicePaused ? 'Resume recording' : 'Pause recording'), title: (0, lang_1.t)(voicePaused ? 'Resume recording' : 'Pause recording'), children: voicePaused ? (0, jsx_runtime_1.jsx)(lucide_react_1.Play, { size: 19, fill: "currentColor" }) : (0, jsx_runtime_1.jsx)(lucide_react_1.Pause, { size: 19, fill: "currentColor" }) })] }), !recording && draft.trim() && (0, jsx_runtime_1.jsx)(common_1.IconButton, { icon: lucide_react_1.Send, label: "Send", className: "send has-draft", disabled: busy, action: () => run(() => send()) }), recording && voiceLocked && (0, jsx_runtime_1.jsx)("button", { type: "button", className: "icon send voice-submit", onClick: () => finish(false), "aria-label": (0, lang_1.t)('Finish recording'), title: (0, lang_1.t)('Finish recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.Send, { size: 20 }) }), (0, jsx_runtime_1.jsx)("button", { type: "button", className: 'icon send voice-mic' + (recording ? ' is-live' : '') + (voiceLocked ? ' is-hidden' : ''), disabled: busy && !recording || !!draft.trim(), onPointerDown: onVoicePointerDown, onPointerMove: onVoicePointerMove, onPointerUp: onVoicePointerUp, onPointerCancel: onVoicePointerCancel, onContextMenu: e => e.preventDefault(), onClick: event => { if (event.detail !== 0)
                                     return; if (voicePhaseRef.current === 'idle')
                                     void startVoice(true);
                                 else if (voiceLockedRef.current)
@@ -77691,6 +77782,377 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
+exports.VideoNoteCapture = VideoNoteCapture;
+const jsx_runtime_1 = __require(1);
+const react_1 = __importStar(__require(4));
+const lucide_react_1 = __require(16);
+const lang_1 = __require(17);
+const videoNote_cjs_1 = __require(30);
+function VideoNoteCapture({ disabled, uploadLimit, onPhoto, onFallbackVideo, onSend, onError }) {
+    const [phase, setPhase] = (0, react_1.useState)('idle');
+    const [locked, setLocked] = (0, react_1.useState)(false);
+    const [seconds, setSeconds] = (0, react_1.useState)(0);
+    const [preview, setPreview] = (0, react_1.useState)(null);
+    const [previewIsReady, setPreviewIsReady] = (0, react_1.useState)(false);
+    const video = (0, react_1.useRef)(null);
+    const gesture = (0, react_1.useRef)(null);
+    const holdTimer = (0, react_1.useRef)(null);
+    const session = (0, react_1.useRef)(0);
+    const stage = (0, react_1.useRef)('idle');
+    const lockedRef = (0, react_1.useRef)(false);
+    const recorder = (0, react_1.useRef)(null);
+    const stream = (0, react_1.useRef)(null);
+    const started = (0, react_1.useRef)(0);
+    const cancelled = (0, react_1.useRef)(false);
+    const totalBytes = (0, react_1.useRef)(0);
+    const stopReason = (0, react_1.useRef)('cancel');
+    const swallowClick = (0, react_1.useRef)(false);
+    const busyRef = (0, react_1.useRef)(disabled);
+    busyRef.current = disabled;
+    const limitMs = (0, videoNote_cjs_1.maxVideoDuration)(uploadLimit);
+    const setStage = (value) => { stage.current = value; setPhase(value); };
+    function clearHold() { if (holdTimer.current !== null) {
+        clearTimeout(holdTimer.current);
+        holdTimer.current = null;
+    } }
+    function releaseStream() { stream.current?.getTracks().forEach(track => track.stop()); stream.current = null; setPreview(null); setPreviewIsReady(false); }
+    function reset() {
+        clearHold();
+        gesture.current = null;
+        lockedRef.current = false;
+        setLocked(false);
+        setSeconds(0);
+        setStage('idle');
+        releaseStream();
+    }
+    function finish(mode) {
+        clearHold();
+        stopReason.current = mode;
+        if (stage.current === 'idle')
+            return;
+        if (stage.current === 'requesting') {
+            // Guard the pending permission promise against late resolution.
+            session.current++;
+            reset();
+            return;
+        }
+        if (stage.current !== 'recording')
+            return;
+        setStage('stopping');
+        const instance = recorder.current;
+        if (instance?.state && instance.state !== 'inactive') {
+            try {
+                instance.stop();
+            }
+            catch {
+                reset();
+            }
+        }
+        else
+            reset();
+    }
+    async function begin() {
+        if (stage.current !== 'idle' || busyRef.current)
+            return;
+        if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+            reset();
+            onFallbackVideo();
+            return;
+        }
+        // Safari commonly supports MP4, Chromium commonly supports WebM.
+        const mime = (0, videoNote_cjs_1.pickVideoMime)(m => typeof MediaRecorder.isTypeSupported === 'function' && MediaRecorder.isTypeSupported(m));
+        if (!mime) {
+            reset();
+            onFallbackVideo();
+            return;
+        }
+        const token = ++session.current;
+        cancelled.current = false;
+        totalBytes.current = 0;
+        stopReason.current = 'cancel';
+        setStage('requesting');
+        setSeconds(0);
+        let live = null;
+        try {
+            live = await navigator.mediaDevices.getUserMedia({
+                audio: { echoCancellation: true, noiseSuppression: true },
+                video: { facingMode: { ideal: 'user' }, width: { ideal: 480 }, height: { ideal: 480 }, frameRate: { ideal: 15, max: 24 } }
+            });
+            if (token !== session.current || stage.current !== 'requesting') {
+                live.getTracks().forEach(track => track.stop());
+                return;
+            }
+            const chunks = [];
+            const instance = new MediaRecorder(live, { mimeType: mime, videoBitsPerSecond: 340000, audioBitsPerSecond: 48000 });
+            recorder.current = instance;
+            stream.current = live;
+            setPreview(live);
+            instance.ondataavailable = event => {
+                if (event.data.size) {
+                    chunks.push(event.data);
+                    totalBytes.current += event.data.size;
+                }
+                if (totalBytes.current > uploadLimit && stage.current === 'recording')
+                    finish('too-large');
+            };
+            instance.onerror = () => { cancelled.current = true; onError((0, lang_1.t)('Video recording failed')); finish('cancel'); };
+            instance.onstop = () => {
+                const reason = stopReason.current;
+                const elapsed = Math.max(0, performance.now() - started.current);
+                recorder.current = null;
+                const kind = (instance.mimeType || mime).split(';')[0];
+                const blob = new Blob(chunks, { type: kind });
+                reset();
+                if (reason === 'too-large' || blob.size > uploadLimit) {
+                    onError((0, lang_1.t)('Video exceeds upload limit'));
+                    return;
+                }
+                if (reason === 'send' && !cancelled.current) {
+                    if (elapsed < videoNote_cjs_1.MIN_MS || !blob.size) {
+                        onError((0, lang_1.t)('Hold to record longer'));
+                        return;
+                    }
+                    onSend(blob, (0, videoNote_cjs_1.videoNoteFilename)(kind));
+                }
+            };
+            // A revoked camera/mic permission cancels instead of sending partial media.
+            live.getTracks().forEach(track => { track.onended = () => { if (recorder.current === instance && stage.current === 'recording')
+                finish('cancel'); }; });
+            instance.start(500);
+            started.current = performance.now();
+            setStage('recording');
+            navigator.vibrate?.(8);
+        }
+        catch (error) {
+            live?.getTracks().forEach(track => track.stop());
+            if (token !== session.current)
+                return;
+            recorder.current = null;
+            reset();
+            onError(error instanceof Error && error.name === 'NotAllowedError' ? (0, lang_1.t)('Camera or microphone permission denied') : (0, lang_1.t)('Video recording failed'));
+        }
+    }
+    function down(event) {
+        if (event.pointerType === 'mouse' && event.button !== 0)
+            return;
+        if (disabled || stage.current !== 'idle')
+            return;
+        event.preventDefault();
+        swallowClick.current = true;
+        gesture.current = { id: event.pointerId, x: event.clientX, y: event.clientY, down: performance.now(), locked: false, cancelled: false, started: false };
+        try {
+            event.currentTarget.setPointerCapture(event.pointerId);
+        }
+        catch { }
+        holdTimer.current = setTimeout(() => {
+            const g = gesture.current;
+            if (!g || g.id !== event.pointerId || g.cancelled)
+                return;
+            g.started = true;
+            void begin();
+        }, videoNote_cjs_1.HOLD_MS);
+    }
+    function move(event) {
+        const g = gesture.current;
+        if (!g || g.id !== event.pointerId || g.cancelled || g.locked)
+            return;
+        const dx = event.clientX - g.x, dy = event.clientY - g.y;
+        if (!g.started && Math.hypot(dx, dy) > 20) {
+            clearHold();
+            g.cancelled = true;
+            return;
+        }
+        if (!g.started)
+            return;
+        const action = (0, videoNote_cjs_1.classifyVideoGesture)(dx, dy);
+        if (action === 'lock') {
+            g.locked = true;
+            lockedRef.current = true;
+            setLocked(true);
+            navigator.vibrate?.(16);
+        }
+        else if (action === 'cancel') {
+            g.cancelled = true;
+            cancelled.current = true;
+            finish('cancel');
+            navigator.vibrate?.(8);
+        }
+    }
+    function up(event) {
+        const g = gesture.current;
+        if (!g || g.id !== event.pointerId)
+            return;
+        clearHold();
+        gesture.current = null;
+        if (g.cancelled)
+            return;
+        if (!g.started) {
+            onPhoto();
+            return;
+        }
+        if (g.locked || lockedRef.current)
+            return;
+        // Permission prompts may outlive the finger. Keep the new session locked
+        // rather than sending or starting an unattended clip after permission.
+        if (stage.current === 'requesting') {
+            lockedRef.current = true;
+            setLocked(true);
+            return;
+        }
+        if (stage.current === 'recording')
+            finish('send');
+    }
+    function cancelPointer(event) {
+        const g = gesture.current;
+        if (!g || g.id !== event.pointerId)
+            return;
+        gesture.current = null;
+        clearHold();
+        if (!g.locked && !lockedRef.current) {
+            cancelled.current = true;
+            finish('cancel');
+        }
+    }
+    // Keep the live camera preview attached after permission and orientation changes.
+    (0, react_1.useEffect)(() => {
+        const el = video.current;
+        if (!el || !preview)
+            return;
+        el.srcObject = preview;
+        el.play().then(() => setPreviewIsReady(true)).catch(() => { });
+        return () => { el.srcObject = null; };
+    }, [preview]);
+    (0, react_1.useEffect)(() => {
+        if (phase !== 'recording')
+            return;
+        const clock = setInterval(() => {
+            const elapsed = performance.now() - started.current;
+            setSeconds(Math.floor(elapsed / 1000));
+            if (elapsed >= limitMs)
+                finish('send');
+        }, 200);
+        return () => clearInterval(clock);
+    }, [phase, limitMs]);
+    (0, react_1.useEffect)(() => {
+        const hidden = () => { if (document.hidden && stage.current !== 'idle') {
+            cancelled.current = true;
+            finish('cancel');
+        } };
+        document.addEventListener('visibilitychange', hidden);
+        return () => document.removeEventListener('visibilitychange', hidden);
+    }, []);
+    (0, react_1.useEffect)(() => () => {
+        session.current++;
+        clearHold();
+        cancelled.current = true;
+        stopReason.current = 'cancel';
+        const instance = recorder.current;
+        if (instance && instance.state !== 'inactive') {
+            instance.onstop = null;
+            try {
+                instance.stop();
+            }
+            catch { }
+        }
+        stream.current?.getTracks().forEach(track => track.stop());
+    }, []);
+    return (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsx)("button", { type: "button", className: "icon mobile-camera sora-video-note-trigger", disabled: disabled, "aria-label": (0, lang_1.t)('Tap photo, hold video'), title: (0, lang_1.t)('Tap photo, hold video'), onPointerDown: down, onPointerMove: move, onPointerUp: up, onPointerCancel: cancelPointer, onLostPointerCapture: event => { const g = gesture.current; if (g && g.id === event.pointerId && !g.locked)
+                    cancelPointer(event); }, onContextMenu: event => event.preventDefault(), onClick: event => { if (swallowClick.current) {
+                    swallowClick.current = false;
+                    event.preventDefault();
+                    return;
+                } if (event.detail === 0 && !disabled && stage.current === 'idle')
+                    onPhoto(); }, children: (0, jsx_runtime_1.jsx)(lucide_react_1.Camera, { size: 20 }) }), phase !== 'idle' && (0, jsx_runtime_1.jsxs)("div", { className: "sora-video-note-overlay", role: "dialog", "aria-modal": "true", "aria-label": (0, lang_1.t)('Recording video note'), children: [(0, jsx_runtime_1.jsxs)("header", { className: "sora-video-note-header", children: [(0, jsx_runtime_1.jsx)("button", { type: "button", onClick: () => { cancelled.current = true; finish('cancel'); }, "aria-label": (0, lang_1.t)('Delete recording'), children: (0, jsx_runtime_1.jsx)(lucide_react_1.X, { size: 25 }) }), (0, jsx_runtime_1.jsxs)("span", { className: "sora-video-note-timer", children: [(0, jsx_runtime_1.jsx)("i", {}), String(Math.floor(seconds / 60)).padStart(2, '0'), ":", String(seconds % 60).padStart(2, '0')] }), (0, jsx_runtime_1.jsx)("span", { className: "sora-video-note-label", children: (0, lang_1.t)('Video note') })] }), (0, jsx_runtime_1.jsx)("div", { className: "sora-video-note-stage", children: (0, jsx_runtime_1.jsxs)("div", { className: "sora-video-note-circle", children: [(0, jsx_runtime_1.jsx)("video", { ref: video, muted: true, autoPlay: true, playsInline: true, "aria-label": (0, lang_1.t)('Camera preview') }), !previewIsReady && (0, jsx_runtime_1.jsx)("span", { className: "sora-video-note-wait", children: (0, lang_1.t)('Camera access…') })] }) }), (0, jsx_runtime_1.jsx)("footer", { className: "sora-video-note-actions", children: !locked ? (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("span", { className: "sora-video-note-cancel", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.X, { size: 17 }), (0, lang_1.t)('Slide left to cancel')] }), (0, jsx_runtime_1.jsxs)("span", { className: "sora-video-note-lock", children: [(0, jsx_runtime_1.jsx)(lucide_react_1.ArrowUp, { size: 18 }), (0, jsx_runtime_1.jsx)(lucide_react_1.LockKeyhole, { size: 22 }), (0, jsx_runtime_1.jsx)("small", { children: (0, lang_1.t)('Slide up to lock recording') })] })] }) : (0, jsx_runtime_1.jsxs)(jsx_runtime_1.Fragment, { children: [(0, jsx_runtime_1.jsxs)("button", { type: "button", className: "sora-video-note-discard", onClick: () => { cancelled.current = true; finish('cancel'); }, children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Trash2, { size: 21 }), (0, lang_1.t)('Delete recording')] }), (0, jsx_runtime_1.jsxs)("button", { type: "button", className: "sora-video-note-send", disabled: phase !== 'recording', onClick: () => finish('send'), children: [(0, jsx_runtime_1.jsx)(lucide_react_1.Send, { size: 20 }), (0, lang_1.t)('Send video')] })] }) }), phase === 'stopping' && (0, jsx_runtime_1.jsx)("div", { className: "sora-video-note-finishing", children: (0, lang_1.t)('Preparing video…') })] })] });
+}
+
+},
+30:function(module,exports,__require){
+// Platform-independent rules for mobile instant video notes.
+const HOLD_MS = 370;
+const MIN_MS = 420;
+const MAX_MS = 45000;
+const LOCK_PX = 72;
+const CANCEL_PX = 94;
+function classifyVideoGesture(dx, dy) {
+  if (dy <= -LOCK_PX && Math.abs(dy) >= Math.abs(dx) * .85) return 'lock';
+  if (dx <= -CANCEL_PX && Math.abs(dx) >= Math.abs(dy) * 1.1) return 'cancel';
+  return 'none';
+}
+function pickVideoMime(supported) {
+  return ['video/mp4;codecs=avc1.42E01E,mp4a.40.2',
+    'video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm;codecs=vp9,opus', 'video/webm']
+    .find(mime => supported(mime)) || '';
+}
+function videoNoteFilename(mime, stamp=Date.now()) {
+  const kind=String(mime).split(';')[0];
+  return `video-note-${stamp}.${kind==='video/mp4'?'mp4':'webm'}`;
+}
+function maxVideoDuration(uploadBytes, videoRate=340000, audioRate=48000) {
+  // Bitrate is advisory; always independently enforce actual blob/chunk bytes.
+  const estimate=Math.floor(uploadBytes*.72*8/(videoRate+audioRate)*1000);
+  return Math.min(MAX_MS, Math.max(MIN_MS, estimate));
+}
+module.exports={HOLD_MS,MIN_MS,MAX_MS,LOCK_PX,CANCEL_PX,classifyVideoGesture,pickVideoMime,videoNoteFilename,maxVideoDuration};
+
+},
+31:function(module,exports,__require){
+// Physical right-swipe gesture, regardless of UI language (LTR or RTL).
+// Pure helpers are shared by the UI and regression tests.
+const REPLY_SWIPE_THRESHOLD = 62;
+const REPLY_SWIPE_MAX = 96;
+
+function replySwipeAxis(dx,dy) {
+  if (Math.abs(dy) > 12 && Math.abs(dy) >= Math.abs(dx)) return 'vertical';
+  if (dx < -12 && Math.abs(dx) >= Math.abs(dy)) return 'rejected';
+  if (dx > 12 && dx > Math.abs(dy) * 1.25) return 'horizontal';
+  return 'pending';
+}
+function replySwipeOffset(dx) {
+  return Math.min(REPLY_SWIPE_MAX, Math.max(0, dx));
+}
+function replySwipeReady(dx,dy) {
+  return dx >= REPLY_SWIPE_THRESHOLD && Math.abs(dy) < dx * 0.8;
+}
+
+module.exports = {REPLY_SWIPE_THRESHOLD,REPLY_SWIPE_MAX,replySwipeAxis,replySwipeOffset,replySwipeReady};
+
+},
+32:function(module,exports,__require){
+"use strict";
+var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    var desc = Object.getOwnPropertyDescriptor(m, k);
+    if (!desc || ("get" in desc ? !m.__esModule : desc.writable || desc.configurable)) {
+      desc = { enumerable: true, get: function() { return m[k]; } };
+    }
+    Object.defineProperty(o, k2, desc);
+}) : (function(o, m, k, k2) {
+    if (k2 === undefined) k2 = k;
+    o[k2] = m[k];
+}));
+var __setModuleDefault = (this && this.__setModuleDefault) || (Object.create ? (function(o, v) {
+    Object.defineProperty(o, "default", { enumerable: true, value: v });
+}) : function(o, v) {
+    o["default"] = v;
+});
+var __importStar = (this && this.__importStar) || (function () {
+    var ownKeys = function(o) {
+        ownKeys = Object.getOwnPropertyNames || function (o) {
+            var ar = [];
+            for (var k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ar[ar.length] = k;
+            return ar;
+        };
+        return ownKeys(o);
+    };
+    return function (mod) {
+        if (mod && mod.__esModule) return mod;
+        var result = {};
+        if (mod != null) for (var k = ownKeys(mod), i = 0; i < k.length; i++) if (k[i] !== "default") __createBinding(result, mod, k[i]);
+        __setModuleDefault(result, mod);
+        return result;
+    };
+})();
+Object.defineProperty(exports, "__esModule", { value: true });
 exports.voiceEngine = void 0;
 exports.VoicePlayer = VoicePlayer;
 exports.LiveVoiceWaveform = LiveVoiceWaveform;
@@ -77700,7 +78162,7 @@ const jsx_runtime_1 = __require(1);
 const react_1 = __importStar(__require(4));
 const lucide_react_1 = __require(16);
 const lang_1 = __require(17);
-const voiceQueue_1 = __require(30);
+const voiceQueue_1 = __require(33);
 // A single, reusable HTMLAudioElement is shared by all voice bubbles. On iOS,
 // replacing the source of the SAME unlocked element also gives consecutive
 // messages a better chance of playing under the browser's gesture policy.
@@ -78409,7 +78871,7 @@ function voiceFeedback(kind) {
 }
 
 },
-30:function(module,exports,__require){
+33:function(module,exports,__require){
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.makeVoiceQueue = makeVoiceQueue;
@@ -78430,7 +78892,7 @@ function adjacentVoice(queue, currentMessageId) {
 }
 
 },
-31:function(module,exports,__require){
+34:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -78896,7 +79358,7 @@ function PhotoViewer({ photos, initialId, close, onGoToMessage, onReply }) {
 }
 
 },
-32:function(module,exports,__require){
+35:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -78934,10 +79396,10 @@ var __importStar = (this && this.__importStar) || (function () {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.Dialogs = Dialogs;
 const jsx_runtime_1 = __require(1);
-const StoryViewer_1 = __require(33);
+const StoryViewer_1 = __require(36);
 const api_1 = __require(19);
-const AvatarViewer_1 = __require(34);
-const PhotoViewer_1 = __require(31);
+const AvatarViewer_1 = __require(37);
+const PhotoViewer_1 = __require(34);
 const react_1 = __importStar(__require(4));
 const lucide_react_1 = __require(16);
 const api_2 = __require(19);
@@ -78945,7 +79407,7 @@ const lang_1 = __require(17);
 const common_1 = __require(20);
 const sidebar_1 = __require(24);
 const thread_1 = __require(27);
-const account_1 = __require(35);
+const account_1 = __require(38);
 function Dialogs({ value: v }) {
     if (account_1.accountKinds.includes(v.kind))
         return (0, jsx_runtime_1.jsx)(account_1.AccountDialog, { v: v });
@@ -79110,7 +79572,7 @@ function Gallery({ v }) {
 }
 
 },
-33:function(module,exports,__require){
+36:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -79230,7 +79692,7 @@ function StoryViewer({ id, close }) {
 }
 
 },
-34:function(module,exports,__require){
+37:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -79305,7 +79767,7 @@ function AvatarViewer({ person, name, close }) {
 }
 
 },
-35:function(module,exports,__require){
+38:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;
@@ -79344,7 +79806,7 @@ Object.defineProperty(exports, "__esModule", { value: true });
 exports.accountKinds = void 0;
 exports.AccountDialog = AccountDialog;
 const jsx_runtime_1 = __require(1);
-const AvatarCropper_1 = __require(36);
+const AvatarCropper_1 = __require(39);
 const react_1 = __importStar(__require(4));
 const lucide_react_1 = __require(16);
 const api_1 = __require(19);
@@ -79458,7 +79920,7 @@ function AccountDialog({ v }) {
 }
 
 },
-36:function(module,exports,__require){
+39:function(module,exports,__require){
 "use strict";
 var __createBinding = (this && this.__createBinding) || (Object.create ? (function(o, m, k, k2) {
     if (k2 === undefined) k2 = k;

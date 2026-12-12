@@ -4,6 +4,8 @@ import {api,encodeFile,errorText} from './api';
 import {t,count,clock,day} from './lang';
 import {Avatar,Empty,IconButton,RoomAvatar,roomName,roomPerson,useApp,isMobile,mobileLayoutQuery} from './common';
 import {resizeMessageComposer} from './composer';
+import {VideoNoteCapture} from './VideoNoteCapture';
+import {replySwipeAxis,replySwipeOffset,replySwipeReady} from './swipeReply.cjs';
 import {LiveVoiceWaveform,VoicePlayer,unlockVoiceFeedback,voiceFeedback,voiceEngine} from './voice';
 import {makeVoiceQueue} from './voiceQueue';
 import {PhotoViewer} from './PhotoViewer';
@@ -16,18 +18,66 @@ export function MediaFile({file,messageId,onPhotoOpen}:{file:NonNullable<Message
   const [standalone,setStandalone]=useState(false);
   const url='/api/files/'+file.id;
   if(file.type.startsWith('image/'))return <><button type="button" className="media-image" aria-label={t('Open photo')} title={t('Open photo')} onClick={()=>onPhotoOpen?onPhotoOpen(file.id):setStandalone(true)}><img src={url} alt={file.name} loading="lazy"/></button>{standalone&&<PhotoViewer photos={[{id:file.id,file}]} initialId={file.id} close={()=>setStandalone(false)}/>}</>;
-  if(file.type.startsWith('video/'))return <video className="media-video" controls playsInline preload="metadata" src={url}/>;
+  if(file.type.startsWith('video/'))return <video className={/^video-note-/i.test(file.name)?'media-video sora-video-note-message':'media-video'} controls playsInline preload="metadata" src={url}/>;
   if(file.type.startsWith('audio/'))return /^voice-/i.test(file.name)?<VoicePlayer file={file} messageId={messageId}/>:<audio className="media-audio" controls preload="metadata" src={url}/>;
   return <a className="doc-file" href={url} download={file.name}><FileText size={28}/><span><b>{file.name}</b><small>{count(Math.ceil(file.size/1024))} KB</small></span><ArrowDownToLine size={17}/></a>;
 }
-function Bubble({m,group,open,onPhotoOpen,delivery}:{m:Message;group:boolean;open:()=>void;onPhotoOpen:(id:string)=>void;delivery?:'sending'|'sent'|'failed'}){
-  const {data}=useApp(),mine=m.sender===data.me.id, timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),point=useRef([0,0]),longPressed=useRef(false),[pressing,setPressing]=useState(false);
+function Bubble({m,group,open,onPhotoOpen,onSwipeReply,canReply,delivery}:{m:Message;group:boolean;open:()=>void;onPhotoOpen:(id:string)=>void;onSwipeReply:()=>void;canReply:boolean;delivery?:'sending'|'sent'|'failed'}){
+  const {data}=useApp(),mine=m.sender===data.me.id, timer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),longPressed=useRef(false),[pressing,setPressing]=useState(false);
+  const [swipeX,setSwipeX]=useState(0),[isSwiping,setIsSwiping]=useState(false);
+  const swipe=useRef<{id:number;x:number;y:number;axis:'pending'|'horizontal'|'vertical'|'rejected';dx:number;dy:number}|null>(null);
+  const suppressClick=useRef(false);
+  const swipeAllowed=canReply&&!m.system&&!m.deleted&&!delivery;
   useEffect(()=>()=>clearTimeout(timer.current),[]);
+  function stopSwipe(){swipe.current=null;setIsSwiping(false);setSwipeX(0);setPressing(false);clearTimeout(timer.current);}
+  function pointerDown(e:React.PointerEvent<HTMLElement>){
+    if(e.pointerType!=='touch'&&e.pointerType!=='pen')return;
+    if(!e.isPrimary){stopSwipe();return;}
+    // Do not steal media controls, links, reactions or the options button.
+    if((e.target as HTMLElement).closest('a,video,audio,input,textarea,select,button:not(.media-image)'))return;
+    suppressClick.current=false;longPressed.current=false;
+    swipe.current={id:e.pointerId,x:e.clientX,y:e.clientY,axis:'pending',dx:0,dy:0};
+    setPressing(true);
+    clearTimeout(timer.current);
+    timer.current=setTimeout(()=>{
+      if(swipe.current?.id!==e.pointerId||swipe.current.axis!=='pending')return;
+      swipe.current=null;longPressed.current=true;
+      navigator.vibrate?.(8);open();setPressing(false);
+    },460);
+  }
+  function pointerMove(e:React.PointerEvent<HTMLElement>){
+    const g=swipe.current;
+    if(!g||g.id!==e.pointerId)return;
+    g.dx=e.clientX-g.x;g.dy=e.clientY-g.y;
+    if(Math.hypot(g.dx,g.dy)>9){clearTimeout(timer.current);setPressing(false);}
+    if(g.axis==='pending')g.axis=replySwipeAxis(g.dx,g.dy);
+    if(g.axis==='vertical'||g.axis==='rejected'){stopSwipe();return;}
+    if(g.axis!=='horizontal'||!swipeAllowed)return;
+    if(!isSwiping){setIsSwiping(true);try{e.currentTarget.setPointerCapture(e.pointerId);}catch{}}
+    setSwipeX(replySwipeOffset(g.dx));
+  }
+  function pointerUp(e:React.PointerEvent<HTMLElement>){
+    const g=swipe.current;
+    if(!g||g.id!==e.pointerId){setPressing(false);clearTimeout(timer.current);return;}
+    const ready=swipeAllowed&&g.axis==='horizontal'&&replySwipeReady(g.dx,g.dy);
+    if(g.axis==='horizontal'){
+      suppressClick.current=true;longPressed.current=true;
+    }
+    stopSwipe();
+    if(ready){navigator.vibrate?.(12);onSwipeReply();}
+  }
+  function pointerCancel(){stopSwipe();}
   const recipients=data.rooms.find(r=>r.id===m.room)?.members.filter(id=>id!==m.sender)||[];
   const readAll=recipients.every(id=>m.readBy.includes(id)), deliveredAll=recipients.every(id=>m.deliveredTo.includes(id));
   const name=(id:string)=>data.people.find(p=>p.id===id)?.name||'';
   if(m.system)return <div className="system-line"><span>{memberJoinText(name(m.sender),data.rooms.find(r=>r.id===m.room)?.title||t('the group'))}</span></div>;
-  return <div className={'msg-line '+(mine?'mine':'theirs')}><article className={'bubble '+(m.file?'has-file ':'')+(pressing?'pressing':'')} data-message-id={m.id} tabIndex={0} onContextMenu={e=>{e.preventDefault();open();}} onDragStart={e=>e.preventDefault()} onPointerDown={e=>{if(e.pointerType!=='touch'&&e.pointerType!=='pen')return;point.current=[e.clientX,e.clientY];longPressed.current=false;setPressing(true);timer.current=setTimeout(()=>{longPressed.current=true;if(navigator.vibrate)navigator.vibrate(8);open();setPressing(false);},460);}} onPointerMove={e=>{if(Math.hypot(e.clientX-point.current[0],e.clientY-point.current[1])>9){clearTimeout(timer.current);setPressing(false);}}} onPointerUp={()=>{clearTimeout(timer.current);setPressing(false);}} onPointerCancel={()=>{clearTimeout(timer.current);setPressing(false);}} onKeyDown={e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();open();}}}>
+  return <div className={'msg-line '+(mine?'mine':'theirs')}><div className="sora-swipe-shell">
+    {swipeAllowed&&<span className={'sora-swipe-reply-indicator'+(replySwipeReady(swipeX,0)?' is-ready':'')} style={{opacity:isSwiping?Math.min(1,swipeX/45):0}} aria-hidden="true"><Reply size={19} strokeWidth={2.2}/></span>}
+    <article className={'bubble '+(m.file?'has-file ':'')+(pressing?'pressing ':'')+(isSwiping?'sora-swiping':'sora-swipe-settle')} style={{transform:swipeX?`translate3d(${swipeX}px,0,0)`:undefined}} data-message-id={m.id} tabIndex={0}
+      onContextMenu={e=>{e.preventDefault();if(!isSwiping)open();}} onDragStart={e=>e.preventDefault()}
+      onPointerDown={pointerDown} onPointerMove={pointerMove} onPointerUp={pointerUp} onPointerCancel={pointerCancel}
+      onClickCapture={e=>{if(suppressClick.current){e.preventDefault();e.stopPropagation();suppressClick.current=false;}}}
+      onKeyDown={e=>{if(e.key==='ContextMenu'||e.shiftKey&&e.key==='F10'){e.preventDefault();open();}}}>
     {group&&!mine&&<b className="sender-name">{name(m.sender)}</b>}
     {m.forwarded&&!m.deleted&&<small className="forwarded"><Forward size={13}/>{t('Forwarded')}</small>}
     {m.quote&&!m.deleted&&<blockquote><b>{name(m.quote.sender)}</b><span dir="auto">{m.quote.deleted?t('This message was deleted'):m.quote.body||t('Document')}</span></blockquote>}
@@ -36,7 +86,7 @@ function Bubble({m,group,open,onPhotoOpen,delivery}:{m:Message;group:boolean;ope
     <span className="msg-meta">{m.starred&&<Star size={11} fill="currentColor"/>}{m.edited&&!m.deleted&&t('Edited')+' '}{clock(m.created)}{mine&&(delivery==='sending'?<Clock3 size={14}/>:delivery==='failed'?<AlertCircle size={14}/>:delivery==='sent'?<Check size={14}/>:deliveredAll||readAll?<CheckCheck className={readAll?'read':''} size={16}/>:<Check size={14}/>)}</span>
     {m.reactions.length>0&&<button className="reactions" onClick={open} aria-label={t('Reactions')}>{[...new Set(m.reactions.map(x=>x.emoji))].join(' ')}{m.reactions.length>1&&' '+count(m.reactions.length)}</button>}
     {!m.deleted&&<button className="bubble-more" aria-label={t('Options')} onClick={open}><Ellipsis size={15}/></button>}
-  </article></div>;
+    </article></div></div>;
 }
 export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Message|null}){
   const {data,revision,refresh,run,dialog,say,connected,startCall}=useApp(), [items,setItems]=useState<Message[]>([]),[more,setMore]=useState(false),[busy,setBusy]=useState(false);
@@ -409,7 +459,7 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
   return <><header className="thread-head"><IconButton icon={ChevronLeft} label="Back" className="mobile-back" action={back}/><div className="peer-info"><button type="button" className="peer-avatar-button" aria-label={t('Profile photo')} onClick={()=>{if(peer?.avatar)dialog({kind:'avatar',id:peer.id,mode:peer.name,room:room.id});else dialog({kind:'info',id:room.id});}}><RoomAvatar room={room} small/></button><button type="button" className="peer-name-button" onClick={()=>dialog({kind:'info',id:room.id})}><span><b>{roomName(data,room)}</b><small>{typing?t('Typing…'):room.kind==='group'?count(room.members.length)+' '+t('Members'):room.kind==='channel'?t('Channels'):room.kind==='saved'?t('Message yourself'):presenceText(peer,presenceNow)}</small></span></button></div>
     <div className="thread-tools">{(room.kind==='direct'||room.kind==='group')&&<span className="call-pair"><IconButton icon={Video} label="Video call" disabled={!connected} action={()=>startCall(room.id,true)}/><IconButton icon={Phone} label="Voice call" disabled={!connected} action={()=>startCall(room.id,false)}/></span>}<IconButton icon={Search} label="Search messages" className="desktop-only" action={()=>{setSearch(!search);setNeedle('');}}/><IconButton icon={Ellipsis} label="More" className="thread-dots" action={()=>dialog({kind:'room-menu',id:room.id})}/></div></header>
     {search&&<div className="thread-search"><Search size={16}/><input autoFocus aria-label={t('Search messages')} placeholder={t('Search messages')} value={needle} onChange={e=>{oldest.current=0;setNeedle(e.target.value);}}/><IconButton icon={X} label="Close" action={()=>{setSearch(false);setNeedle('');}}/></div>}
-    <div className="timeline-area"><div className="timeline" ref={list} onScroll={onTimelineScroll} onWheel={()=>{smoothJump.current=false;}} onTouchStart={()=>{smoothJump.current=false;}} onPointerDown={()=>{smoothJump.current=false;}}><div className="timeline-flow" ref={flow}>{more&&<button className="older" disabled={busy} onClick={()=>run(older)}>{t('Load earlier messages')}</button>}{!items.length&&<div className="timeline-empty"><span>{t(needle?'No results':'Send the first message.')}</span></div>}{displayItems.map(m=>{const date=day(m.created),show=prev!==date;prev=date;const outgoing=outbox.find(p=>p.message.id===m.id);return <React.Fragment key={m.id}>{show&&<div className="date-pill">{date}</div>}<Bubble m={m} group={room.kind==='group'} delivery={outgoing?.status} onPhotoOpen={setOpenedPhoto} open={()=>{if(!outgoing&&!m.deleted&&!m.system)dialog({kind:'message',message:m});}}/>{outgoing&&<div className={'outgoing-state '+outgoing.status} role="status">{outgoing.status==='sending'?t('Sending…'):outgoing.status==='sent'?t('Sent'): <button type="button" onClick={()=>{setOutbox(prev=>prev.filter(p=>p.client!==outgoing.client));run(()=>send(outgoing.file,outgoing.name,outgoing));}}>{t('Retry')}</button>}</div>}</React.Fragment>;})}<div ref={bottom}/></div></div>{showJump&&<button type="button" className="scroll-to-latest" onClick={jumpToLatest} title={t('Jump to latest message')} aria-label={t('Jump to latest message')}><ArrowDown size={22} strokeWidth={2}/></button>}</div>
+    <div className="timeline-area"><div className="timeline" ref={list} onScroll={onTimelineScroll} onWheel={()=>{smoothJump.current=false;}} onTouchStart={()=>{smoothJump.current=false;}} onPointerDown={()=>{smoothJump.current=false;}}><div className="timeline-flow" ref={flow}>{more&&<button className="older" disabled={busy} onClick={()=>run(older)}>{t('Load earlier messages')}</button>}{!items.length&&<div className="timeline-empty"><span>{t(needle?'No results':'Send the first message.')}</span></div>}{displayItems.map(m=>{const date=day(m.created),show=prev!==date;prev=date;const outgoing=outbox.find(p=>p.message.id===m.id);return <React.Fragment key={m.id}>{show&&<div className="date-pill">{date}</div>}<Bubble m={m} group={room.kind==='group'} delivery={outgoing?.status} onPhotoOpen={setOpenedPhoto} canReply={writable&&!outgoing} onSwipeReply={()=>{if(!writable||outgoing||m.deleted||m.system)return;setQuote(m);setPop('');input.current?.focus({preventScroll:true});}} open={()=>{if(!outgoing&&!m.deleted&&!m.system)dialog({kind:'message',message:m});}}/>{outgoing&&<div className={'outgoing-state '+outgoing.status} role="status">{outgoing.status==='sending'?t('Sending…'):outgoing.status==='sent'?t('Sent'): <button type="button" onClick={()=>{setOutbox(prev=>prev.filter(p=>p.client!==outgoing.client));run(()=>send(outgoing.file,outgoing.name,outgoing));}}>{t('Retry')}</button>}</div>}</React.Fragment>;})}<div ref={bottom}/></div></div>{showJump&&<button type="button" className="scroll-to-latest" onClick={jumpToLatest} title={t('Jump to latest message')} aria-label={t('Jump to latest message')}><ArrowDown size={22} strokeWidth={2}/></button>}</div>
     {openedPhoto&&<PhotoViewer photos={visiblePhotos} initialId={openedPhoto} close={()=>setOpenedPhoto(null)}
       onReply={message=>{setOpenedPhoto(null);setQuote(message);requestAnimationFrame(()=>input.current?.focus({preventScroll:true}));}}
       onGoToMessage={id=>{setOpenedPhoto(null);requestAnimationFrame(()=>{
@@ -425,7 +475,9 @@ export function Thread({room,back,quoted}:{room:Room;back:()=>void;quoted:Messag
       {!recording&&<>
         <IconButton icon={Plus} label="Attach" disabled={busy} action={()=>setPop(pop==='attach'?'':'attach')}/>
         <div className="compose-input"><IconButton icon={Smile} label="Emoji" action={()=>setPop(pop==='emoji'?'':'emoji')}/><textarea rows={1} dir="auto" maxLength={8000} ref={input} aria-label={t('Type a message')} placeholder={t('Type a message')} value={draft} onChange={e=>{setDraft(e.target.value);if(Date.now()-lastType.current>1800){lastType.current=Date.now();api('/typing',{room:room.id}).catch(()=>{});}}} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing&&!isMobile()){e.preventDefault();if(!busy)run(()=>send());}}}/></div>
-        {!draft&&<IconButton icon={Camera} label="Camera" className="mobile-camera" action={()=>selectFile('image/*',true)}/>}
+        {!draft&&<VideoNoteCapture disabled={busy} uploadLimit={data.config.uploadBytes}
+          onPhoto={()=>selectFile('image/*',true)} onFallbackVideo={()=>selectFile('video/*',true)}
+          onSend={(blob,name)=>run(()=>send(blob,name))} onError={say}/>}
       </>}
       {recording&&<div className="voice-recording-panel" role="status" aria-live="off">
         <button type="button" className="voice-discard" onClick={()=>finish(true)} aria-label={t('Delete recording')} title={t('Delete recording')}><Trash2 size={20}/></button>
